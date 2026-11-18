@@ -40,9 +40,9 @@ def extract_pdf(pdf_path):
             pass
 
         blocks = page.get_text('dict')['blocks']
+        page_lines = []
         for b in blocks:
             if 'lines' in b:
-                block_lines = []
                 for line in b['lines']:
                     line_spans = []
                     for span in line['spans']:
@@ -58,17 +58,19 @@ def extract_pdf(pdf_path):
                             is_annot = any(span_bbox.intersects(r) for r in annot_rects)
 
                         clean = txt.strip()
-                        # Only mark as highlight if it has actual text content (not pure spaces or numbers)
-                        if (is_colored or is_annot) and len(clean) > 0 and not clean.isdigit():
+                        has_alnum = bool(re.search(r'[A-Za-z0-9À-ÿ]', clean))
+                        # Only mark as highlight if it has actual alphanumeric text content (not pure spaces, emojis, or punctuation)
+                        if (is_colored or is_annot) and has_alnum and not clean.isdigit():
                             line_spans.append(f'[HL]{txt}[/HL]')
                         else:
                             line_spans.append(txt)
-                    block_lines.append(''.join(line_spans))
-                full_text.append('\n'.join(block_lines))
+                    page_lines.append(''.join(line_spans))
+        full_text.append('\n'.join(page_lines))
 
     raw_result = '\n\n'.join(full_text)
+    clean_result = re.sub(r'\[HL\]\s*\[/HL\]', '', raw_result)
     # Merge consecutive [HL] tags: [HL]foo[/HL] [HL]bar[/HL] -> [HL]foo bar[/HL]
-    clean_result = re.sub(r'\[/HL\](\s*)\[HL\]', r'\1', raw_result)
+    clean_result = re.sub(r'\[/HL\](\s*)\[HL\]', r'\1', clean_result)
     # Move trailing punctuation outside of [HL] tag: [HL]foo.[/HL] -> [HL]foo[/HL].
     clean_result = re.sub(r'\[HL\](.*?)(\s*[.,;:!?])\[/HL\]', r'[HL]\1[/HL]\2', clean_result)
     return clean_result

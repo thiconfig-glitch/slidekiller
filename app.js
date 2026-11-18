@@ -1260,10 +1260,12 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
       if (aiOcrProgressStatus) aiOcrProgressStatus.textContent = 'IA Gemini Vision interpretando fotos e versículos...';
 
       const models = [
-        'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash',
-        'gemini-1.5-flash'
+        'gemini-3.5-flash-lite',
+        'gemini-flash-lite-latest',
+        'gemini-3-flash-preview',
+        'gemini-3.5-flash',
+        'gemini-3.8-flash',
+        'gemini-flash-latest'
       ];
       let responseJson = null;
       let lastError = null;
@@ -1273,7 +1275,7 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
         try {
           if (aiOcrProgressStatus) aiOcrProgressStatus.textContent = `Consultando modelo de IA (${model})...`;
           const controller = new AbortController();
-          timeoutId = setTimeout(() => controller.abort(), 20000);
+          timeoutId = setTimeout(() => controller.abort(), 30000);
           const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
             method: 'POST',
             signal: controller.signal,
@@ -1287,9 +1289,11 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
             })
           });
           clearTimeout(timeoutId);
+          timeoutId = null;
           if (!res.ok) {
             const errData = await res.json().catch(() => null);
             lastError = errData?.error?.message || `HTTP ${res.status}`;
+            console.warn(`Modelo ${model} indisponível (${res.status}):`, lastError);
             continue;
           }
 
@@ -1302,8 +1306,14 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
 
           const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
           if (rawText) {
-            responseJson = JSON.parse(rawText.replace(/```json/gi, '').replace(/```/g, '').trim());
-            break;
+            const parsed = JSON.parse(rawText.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim());
+            const normalizedSlides = Array.isArray(parsed)
+              ? (parsed.length === 1 && Array.isArray(parsed[0]?.slides) ? parsed[0].slides : parsed)
+              : (Array.isArray(parsed?.slides) ? parsed.slides : null);
+            if (normalizedSlides && normalizedSlides.length > 0) {
+              responseJson = { slides: normalizedSlides };
+              break;
+            }
           }
         } catch (mErr) {
           if (timeoutId) clearTimeout(timeoutId);
@@ -1342,37 +1352,41 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
 
         // 2. Se a referência ainda estiver vazia ou genérica, identifica o versículo pelo texto com IA rápida
         if ((!ref || ref.toLowerCase() === 'versículo' || ref.toLowerCase() === 'bíblia') && rawText.length > 15) {
-          let idTimeoutId = null;
-          try {
-            if (aiOcrProgressStatus) aiOcrProgressStatus.textContent = 'Identificando livro e capítulo do versículo...';
-            const idModel = 'gemini-2.5-flash';
-            const idPrompt = `Identifique com exatidão o Livro, Capítulo e Versículo canônico deste versículo bíblico em português: "${rawText.substring(0, 180)}". Responda ESTRITAMENTE em JSON puro: {"reference": "NomeDoLivro Cap:Vers"}`;
-            const idController = new AbortController();
-            idTimeoutId = setTimeout(() => idController.abort(), 12000);
-            const idRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${idModel}:generateContent?key=${apiKey}`, {
-              method: 'POST',
-              signal: idController.signal,
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: idPrompt }] }],
-                generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
-              })
-            });
-            clearTimeout(idTimeoutId);
-            idTimeoutId = null;
-            if (idRes.ok) {
-              const idData = await idRes.json();
-              const idRaw = idData.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (idRaw) {
-                const parsed = JSON.parse(idRaw.replace(/```json/gi, '').replace(/```/g, '').trim());
-                if (parsed.reference) {
-                  ref = normalizeBibleRefName(parsed.reference);
+          const idModels = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview'];
+          const idPrompt = `Identifique com exatidão o Livro, Capítulo e Versículo canônico deste versículo bíblico em português: "${rawText.substring(0, 180)}". Responda ESTRITAMENTE em JSON puro: {"reference": "NomeDoLivro Cap:Vers"}`;
+          if (aiOcrProgressStatus) aiOcrProgressStatus.textContent = 'Identificando livro e capítulo do versículo...';
+          for (const idModel of idModels) {
+            let idTimeoutId = null;
+            try {
+              const idController = new AbortController();
+              idTimeoutId = setTimeout(() => idController.abort(), 12000);
+              const idRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${idModel}:generateContent?key=${apiKey}`, {
+                method: 'POST',
+                signal: idController.signal,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: idPrompt }] }],
+                  generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+                })
+              });
+              clearTimeout(idTimeoutId);
+              idTimeoutId = null;
+              if (idRes.ok) {
+                const idData = await idRes.json();
+                const idRaw = idData.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (idRaw) {
+                  const parsedRaw = JSON.parse(idRaw.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim());
+                  const parsed = Array.isArray(parsedRaw) ? parsedRaw[0] : parsedRaw;
+                  if (parsed?.reference) {
+                    ref = normalizeBibleRefName(parsed.reference);
+                    break;
+                  }
                 }
               }
+            } catch (idErr) {
+              if (idTimeoutId) clearTimeout(idTimeoutId);
+              console.warn(`Fallback de identificação automática (${idModel}):`, idErr);
             }
-          } catch (idErr) {
-            if (idTimeoutId) clearTimeout(idTimeoutId);
-            console.warn('Fallback de identificação automática:', idErr);
           }
         }
 
@@ -1728,6 +1742,8 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
       } catch (annotErr) {}
 
       let lastY = null;
+      let lastX = null;
+      let lastW = null;
       let pageText = '';
       for (const item of tc.items) {
         if (lastY !== null && Math.abs(item.transform[5] - lastY) > 5) {
@@ -1740,6 +1756,14 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
             pageText += '\n\n';
           } else {
             pageText += '\n';
+          }
+          lastX = null;
+          lastW = null;
+        } else if (lastX !== null && lastW !== null) {
+          // Se na mesma linha horizontal houver espaçamento visual entre spans (ex: "Lucas" e "11:11,12")
+          const xGap = item.transform[4] - (lastX + lastW);
+          if (xGap > 1.8 && !pageText.endsWith(' ') && !item.str.startsWith(' ')) {
+            pageText += ' ';
           }
         }
 
@@ -1757,6 +1781,8 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
           pageText += item.str;
         }
         lastY = item.transform[5];
+        lastX = item.transform[4];
+        lastW = item.width || 0;
       }
 
       fullText += pageText + '\n\n';
@@ -1768,7 +1794,7 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
       .replace(/\[HL\]([\s\S]*?)(\s*[.,;:!?])\[\/HL\]/g, '[HL]$1[/HL]$2')
       .replace(/\[HL\]([\s\S]*?)\[\/HL\]/g, (m, inner) => '[HL]' + inner.replace(/\r?\n/g, ' ') + '[/HL]');
 
-    return cleanText.trim();
+    return cleanDividersAndEmojis(cleanText.trim());
   }
 
   // Parser com IA Gemini direto do navegador (fallback resiliente)
@@ -1776,20 +1802,30 @@ Retorne ESTRITAMENTE em formato JSON puro, sem crases ou markdown adicional:
     const defaultKey = atob('QVEuQWI4Uk42Si1lTWMtdVdvWVlpMWpsVGw4WXVvZ3RTajhuTXE2VzdSdVl1Zk8zbi1LcXc=');
     const apiKey = localStorage.getItem('GEMINI_API_KEY') || defaultKey;
     const prompt = `Você é um especialista em design de slides de pregação e culto para projeção em igreja e telões de LED.
-Sua missão é transformar o texto de um sermão em uma sequência de SLIDES INDIVIDUAIS estruturados em JSON.
+Sua missão é transformar o texto/esboço de um sermão enviado pelo pastor em uma sequência de SLIDES INDIVIDUAIS estruturados em JSON, seguindo rigorosamente as seguintes REGRAS:
 
-REGRA MÁXIMA E OBRIGATÓRIA:
-NÃO OMITA, NÃO RESUMA E NÃO EXCLUA NENHUM PARÁGRAFO OU FRASE!
-Todo o conteúdo do sermão (introduções pastorais, reflexões, comentários, tópicos e versículos bíblicos) deve ser transformado em slides na íntegra.
-Se houver marcações [HL]...[/HL] no texto, você DEVE preservar esses trechos com "highlight": true.
+### REGRAS CRÍTICAS E OBRIGATÓRIAS:
+1. **VERSÍCULOS BÍBLICOS (type: 'verse')**:
+   - Todo versículo ou passagem bíblica deve virar slide com o campo "reference" preenchido com precisão (ex: "Lucas 24:30-31", "Josué 24:15 ARC", "2Coríntios 9:6 NTLH", "1 Samuel 11:20-26", "1 Samuel 2:34-36").
+   - REGRA OBRIGATÓRIA DE TELAS MÚLTIPLAS: Se uma passagem bíblica abranger vários slides (por exemplo: 1 Samuel 11:20-26, Marcos 7:24-30 ou um versículo longo dividido em 2 ou mais telas), A REFERÊNCIA BÍBLICA DEVE OBRIGATORIAMENTE ESTAR PREENCHIDA NO CAMPO "reference" DE TODOS OS SLIDES DESSA PASSAGEM, E NUNCA APENAS NO ÚLTIMO OU NO PRIMEIRO! Cada tela do versículo precisa exibir a referência bíblica no rodapé para a congregação no telão!
+   - NUNCA omita nenhum versículo bíblico citado no texto!
+   - Se os versículos vierem antes da referência bíblica no texto, TODOS eles pertencem a essa referência e devem receber esse mesmo campo "reference".
+   - Todo versículo DEVE começar e terminar com aspas tipográficas “ ... ”.
+   - Se uma passagem for longa (> 210 caracteres), DIVIDA-A em slides distintos nas quebras de frase (. ou ;), REPETINDO OBRIGATORIAMENTE o campo "reference" em cada slide gerado!
+   - Limite estrito de 210 caracteres por slide para não poluir o telão.
 
-1. QUEBRA DE VERSÍCULOS (LIMITE DE 220 CARACTERES): 1 versículo por slide, entre aspas “ ... ”, com campo "reference" (ex: "Mateus 6:19"). Se um versículo ou passagem bíblica for longo (> 220 caracteres), DIVIDA-O em slides no ponto final (.) ou ponto e vírgula (;). Mantenha frases completas e REPITA OBRIGATORIAMENTE O CAMPO 'reference' EM TODOS OS SLIDES DA PASSAGEM BÍBLICA! NUNCA DEIXE NENHUM SLIDE DE VERSÍCULO SEM O CAMPO 'reference'. Se houver versículos com a referência bíblica na linha seguinte, conecte-os ao versículo!
-2. TÓPICOS E TÍTULOS: Títulos de seções, pontos numerados ou cabeçalhos (ex: "Armadura do Reino de Deus (8)", "8. O Servo no Reino de Deus") como type "topic".
-3. PARÁGRAFOS E REFLEXÕES: Todas as frases, introduções e comentários do pregador como type "reflection" (se o parágrafo for longo, divida no ponto final (.) em slides de até 220 caracteres para caber na tela sem poluição visual, mas NUNCA resuma ou exclua nenhuma palavra!).
-4. PERGUNTAS: Perguntas reflexivas curtas como type "question_short".
-5. DESTAQUES: Divida em runs com highlight: true para palavras de ênfase (ou onde houver [HL]...[/HL]).
+2. **TÍTULOS, CABEÇALHOS, SEÇÕES E AVISOS (type: 'topic')**:
+   - Títulos de seções (ex: "INÍCIO + ÁGUA", "FAMÍLIA", "DIZIMO E OFERTA", "CHAMAR PARA SEGUNDA-FEIRA", "TESTEMUNHO MÁRCIO JUSTINO", "PALAVRA", "RECADOS").
+   - Avisos/orientações de altar e propósito (ex: "LEMBRAR DE ORAR PELOS FAMILIARES...", "palavra + migalha do pão").
+   - Frases fortes e declarações centrais de fé.
 
-FORMATO DA RESPOSTA (ARRAY JSON):
+3. **ANOTAÇÕES PESSOAIS DO PREGADOR**:
+   - NÃO crie slides para anotações/tópicos de estudo pessoal do pregador (linhas com marcadores como • ou ◦ que contenham detalhes de sermão como "Carro velho que acabava a gasolina", "Emprestava de uma conta...", etc.). O telão deve conter apenas o que a congregação precisa ler: Títulos/Tópicos, Avisos do Culto e Versículos Bíblicos!
+
+4. **DESTAQUES EM PALAVRAS-CHAVE (highlight: true/false)**:
+   - Divida o texto de cada slide em 'runs' (fragmentos), marcando palavras de ênfase (ou onde houver [HL]...[/HL]) com highlight: true.
+
+### FORMATO DA RESPOSTA (ARRAY JSON):
 [
   {
     "type": "topic",
@@ -1801,7 +1837,7 @@ FORMATO DA RESPOSTA (ARRAY JSON):
     "type": "verse",
     "reference": "Mateus 6:24",
     "runs": [
-      { "text": "“Ninguém pode servir a dois senhores; porque ou há de odiar um e amar o outro, ou se dedicará a um e desprezará o outro. ", "highlight": false },
+      { "text": "“Ninguém pode servir a dois senhores; porque ou há de odiar um e amar o outro... ", "highlight": false },
       { "text": "Não podeis servir a Deus e a Mamom.”", "highlight": true }
     ]
   },
@@ -1813,14 +1849,16 @@ FORMATO DA RESPOSTA (ARRAY JSON):
   }
 ]
 
-TEXTO COMPLETO DO SERMÃO:
+### TEXTO COMPLETO DO SERMÃO DO PASTOR:
 ${sermonText}`;
 
     const models = [
-      'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
-      'gemini-2.0-flash',
-      'gemini-1.5-flash'
+      'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3-flash-preview',
+      'gemini-3.5-flash',
+      'gemini-3.8-flash',
+      'gemini-flash-latest'
     ];
 
     let lastError = null;
@@ -1871,7 +1909,7 @@ ${sermonText}`;
                 });
               }
             });
-            return list;
+            return propagateBibleReferences(list);
           }
         }
       } catch (err) {
@@ -1897,38 +1935,64 @@ ${sermonText}`;
     "G[eê]nesis|Gn\\.?", "[EÊ]xodo|Ex\\.?", "Lev[ií]tico|Lv\\.?", "N[uú]meros|Nm\\.?", "Deuteron[oô]mio|Dt\\.?", "Josu[eé]|Js\\.?", "Ju[ií]zes|Jz\\.?", "Rute|Rt\\.?", "Esdras|Ed\\.?", "Neemias|Ne\\.?", "Ester|Et\\.?", "J[oó]", "Salmos?|Sl\\.?|Sal\\.?", "Prov[eé]rbios?|Pv\\.?|Prov\\.?", "Eclesiastes|Ec\\.?|Ecl\\.?", "C[aâ]nticos|Cantares|Ct\\.?", "Isa[ií]as|Is\\.?", "Jeremias|Jr\\.?", "Lamenta[cç][oõ]es|Lm\\.?", "Ezequiel|Ez\\.?", "Daniel|Dn\\.?", "Os[eé]ias|Os\\.?", "Joel|Jl\\.?", "Am[oó]s|Am\\.?", "Obadias|Ob\\.?", "Jonas|Jn\\.?", "Miqu[eé]ias|Mq\\.?", "Naum|Na\\.?", "Habacuque|Hc\\.?", "Sofonias|Sf\\.?", "Ageu|Ag\\.?", "Zacarias|Zc\\.?", "Malaquias|Ml\\.?", "Mateus|Mt\\.?|Mat\\.?", "Marcos|Mc\\.?|Marc\\.?", "Lucas|Lc\\.?|Luc\\.?", "Jo[aã]o|Jo\\.?", "Atos|At\\.?", "Romanos|Rm\\.?|Rom\\.?", "G[aá]latas|Gl\\.?|Gal\\.?", "Ef[eé]sios|Ef\\.?", "Filipenses|Fp\\.?|Fil\\.?", "Colossenses|Cl\\.?|Col\\.?", "Tito|Tt\\.?", "Filemom|Filemon|Fm\\.?", "Hebreus|Hb\\.?|Heb\\.?", "Tiago|Tg\\.?", "Judas|Jd\\.?", "Apocalipse|Ap\\.?|Apoc\\.?"
   ].join("|");
 
-  const BIBLE_BOOKS_REGEX = new RegExp(`(?:${BOOK_NAMES})\\s+\\d+\\s*[:.,]\\s*\\d+(?:\\s*[-–—a]\\s*\\d+)?(?:,\\s*\\d+)*`, 'i');
+  const TRANSLATIONS = "(?:ARC|ARA|NTLH|NVI|NAA|ACF|KJA|NVT|TB|BJ|Almeida)";
+  const BIBLE_BOOKS_REGEX = new RegExp(`(?:${BOOK_NAMES})\\s*\\d+\\s*[:.,]\\s*\\d+(?:\\s*[-–—a]\\s*\\d+)?(?:,\\s*\\d+)*(?:\\s+${TRANSLATIONS})?`, 'i');
+
+  function cleanDividersAndEmojis(text) {
+    return (text || '')
+      .replace(/\u00A0/g, ' ')
+      .replace(/\r\n/g, '\n')
+      .replace(/[\uE000-\uF8FF]/g, '🛑')
+      .replace(/(?:[🛑🔴📌\-_=⸻⸺—–]\s*){2,}/g, '\n\n')
+      .replace(/^\s*[🛑🔴📌\-_=⸻⸺—–]+\s*$/gm, '\n\n')
+      .replace(/[ \t]+/g, ' ');
+  }
+
+  function isPreacherBulletNote(line) {
+    const t = (line || '').trim();
+    if (/^[•◦\*\-]\s*/.test(t)) {
+      if (isBibleRef(t)) return false;
+      return true;
+    }
+    return false;
+  }
 
   function isBibleRef(line) {
-    const trimmed = (line || '').trim();
+    if (!line) return null;
+    const trimmed = line.trim().replace(/^[\(\[\{“"']|[\)\]\}”"']$/g, '');
     const match = trimmed.match(BIBLE_BOOKS_REGEX);
-    return match ? match[0] : null;
+    return match ? match[0].trim() : null;
   }
 
   function isPureBibleRefLine(line) {
     const match = isBibleRef(line);
     if (!match) return false;
-    return line.trim().length <= match.length + 8;
+    const clean = line.trim().replace(/^[\(\[\{“"']|[\)\]\}”"']$/g, '').trim();
+    return clean.length <= match.length + 12;
   }
 
   function isHeadingOrTopic(line) {
-  const trimmed = (line || '').replace(/\[\/?HL\]/g, '').replace(/^[⸻\-_\s*#]+|[⸻\-_\s*#]+$/g, '').trim();
-  if (trimmed.length < 3) return false;
-  if (isBibleRef(trimmed)) return false;
-
-  if (trimmed.endsWith(':') && trimmed.length < 80) return true;
-  if (/^\d{1,2}[\.\)]\s+[A-ZÀ-Ý]/.test(trimmed) && trimmed.length < 85) return true;
-
-  const letters = trimmed.replace(/[^a-zA-ZÀ-ÿ]/g, '');
-  if (letters.length >= 6) {
-    const uppercaseLetters = (trimmed.match(/[A-ZÀ-Ý]/g) || []).length;
-    if (uppercaseLetters / letters.length >= 0.80) return true;
+    const trimmed = (line || '').replace(/\[\/?HL\]/g, '').replace(/^[🛑🔴📌\s*#]+|[🛑🔴📌\s*#]+$/g, '').trim();
+    if (trimmed.length < 3) return false;
+    if (isBibleRef(trimmed)) return false;
+    if (/^(?:•|◦)/.test((line || '').trim())) return false;
+    // BÍBLIA / VERSÍCULO: se começar com número de versículo, reticências ou aspas, NUNCA é cabeçalho
+    if (/^\d{1,3}\s+(?:[A-Za-zÀ-ÿ\[“"'\u2026]|\.{2,})/.test(trimmed)) return false;
+    if (/^[“"'\u2026]|\.{2,}/.test(trimmed)) return false;
+    const letters = trimmed.replace(/[^a-zA-ZÀ-ÿ]/g, '');
+    if (letters.length >= 4) {
+      const uppercaseCount = (trimmed.match(/[A-ZÀ-Ý]/g) || []).length;
+      if (uppercaseCount / letters.length >= 0.70 && trimmed.length < 100) return true;
+    }
+    if (line.includes('🛑') && trimmed.length < 80) return true;
+    if (/^testemunho/i.test(trimmed) && trimmed.length < 80) return true;
+    if (/^recados/i.test(trimmed) && trimmed.length < 40) return true;
+    if (/lembrar de orar/i.test(trimmed)) return true;
+    if (/palavra \+ migalha/i.test(trimmed)) return true;
+    return false;
   }
 
-  return false;
-}
-
-  function splitTextByPunctuation(text, maxChars = 220) {
+  function splitTextByPunctuation(text, maxChars = 260) {
     const stripped = text.replace(/\[\/?HL\]/g, '').replace(/^[“"']|[”"']$/g, '').trim();
     if (stripped.length <= maxChars) {
       return [text.trim()];
@@ -2023,7 +2087,8 @@ ${sermonText}`;
   }
 
   function normalizeBibleRefName(ref) {
-    return (ref || '')
+    if (!ref) return '';
+    let r = ref
       .replace(/^I\s+/i, '1 ')
       .replace(/^II\s+/i, '2 ')
       .replace(/^III\s+/i, '3 ')
@@ -2032,11 +2097,19 @@ ${sermonText}`;
       .replace(/^3[ºª°]\s*/i, '3 ')
       .replace(/^Primeir[oa]\s+/i, '1 ')
       .replace(/^Segund[oa]\s+/i, '2 ')
-      .replace(/^Terceir[oa]\s+/i, '3 ');
+      .replace(/^Terceir[oa]\s+/i, '3 ')
+      .replace(/^Mat\b/i, 'Mateus');
+
+    // Normaliza prefixo numérico sem espaço (ex: 1Sm -> 1 Sm, 2Co -> 2 Co)
+    r = r.replace(/^([123])([A-Za-zÀ-ÿ]+)/, '$1 $2');
+
+    // Insere espaço se ausente entre livro e capítulo (ex: Lucas11:11,12 -> Lucas 11:11,12)
+    r = r.replace(/^((?:[123]\s+)?[A-Za-zÀ-ÿ]+)(\d+.*)$/, '$1 $2');
+    return r.trim();
   }
 
   function stripLeadingVerseNumber(text) {
-    return (text || '').replace(/^\s*\d{1,3}\s*[.:\-–—]?\s+/, '').trim();
+    return (text || '').replace(/^\s*(?:\[HL\])?\s*\d{1,3}\s*[.:\-–—]?(?:\[\/HL\])?\s+/, '').trim();
   }
 
   function formatQuotes(text) {
@@ -2078,65 +2151,185 @@ ${sermonText}`;
   return [{ text: cleanText, highlight: false }];
 }
 
-  function reconstructParagraphs(rawText) {
-  const rawLines = (rawText || '')
-    .replace(/\u00A0/g, ' ')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map(l => l.trim())
-    .filter(Boolean);
-
-  const paras = [];
-  let cur = '';
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    const cleanLine = line.replace(/\[\/?HL\]/g, '').trim();
-
-    // Descartar divisores decorativos
-    if (/^[⸻⸺—–\-_=\s]{3,}$/.test(cleanLine)) {
-      if (cur) { paras.push(cur.trim()); cur = ''; }
-      continue;
-    }
-
-    const isRef = isPureBibleRefLine(line);
-    const isQ = cleanLine.endsWith('?') && cleanLine.length < 90 && !isBibleRef(line);
-    const isNumbered = /^\d{1,3}\s+[A-Za-zÀ-ÿ\[]/.test(cleanLine);
-    const isHeading = isHeadingOrTopic(line);
-
-    if (i === 0 && cleanLine.length < 80 && !isBibleRef(line)) {
-      paras.push(line);
-      continue;
-    }
-
-    if (isRef || isQ || isHeading) {
-      if (cur) { paras.push(cur.trim()); cur = ''; }
-      paras.push(line);
-      continue;
-    }
-
-    if (isNumbered) {
-      if (cur) { paras.push(cur.trim()); cur = ''; }
-      cur = line;
-      continue;
-    }
-
-    if (!cur) {
-      cur = line;
-    } else {
-      const prevEndsPunct = /[.!?…]$/.test(cur) || cur.endsWith('...');
-      if (prevEndsPunct && /^[A-ZÀ-Ý“"']/.test(cleanLine)) {
-        paras.push(cur.trim());
-        cur = line;
+  function joinBulletContinuationLines(lines) {
+    const result = [];
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (isPreacherBulletNote(l)) {
+        let combined = l;
+        while (i + 1 < lines.length && !isPreacherBulletNote(lines[i + 1]) && !isBibleRef(lines[i + 1]) && !isHeadingOrTopic(lines[i + 1]) && !lines[i + 1].startsWith('“')) {
+          combined += ' ' + lines[i + 1];
+          i++;
+        }
+        result.push(combined);
       } else {
-        cur += ' ' + line;
+        result.push(l);
       }
     }
+    return result;
   }
-  if (cur) paras.push(cur.trim());
 
-  return paras;
-}
+  function reconstructParagraphs(rawText) {
+    const cleaned = cleanDividersAndEmojis(rawText);
+    const rawLines = cleaned.split('\n').map(l => l.trim());
+
+    // Agrupar marcadores soltos (ex: '•' em linha isolada)
+    const mergedBullets = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      const l = rawLines[i];
+      if (/^[•◦\*\-]$/.test(l)) {
+        let j = i + 1;
+        while (j < rawLines.length && rawLines[j].length === 0) j++;
+        if (j < rawLines.length) {
+          mergedBullets.push('• ' + rawLines[j]);
+          i = j;
+        }
+      } else {
+        mergedBullets.push(l);
+      }
+    }
+
+    // Filtrar anotações pessoais do pregador (bullet points) e separar referências ao final de linhas
+    const nonBulletLines = [];
+    for (let i = 0; i < mergedBullets.length; i++) {
+      const l = mergedBullets[i];
+      if (!l || !l.trim()) continue;
+      if (isPreacherBulletNote(l)) {
+        while (i + 1 < mergedBullets.length) {
+          const next = mergedBullets[i + 1];
+          if (!next || !next.trim()) break;
+          if (isPreacherBulletNote(next) || isBibleRef(next) || isHeadingOrTopic(next) || next.startsWith('“') || next.startsWith('"')) {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+
+      if (l.endsWith('etc.)') && l.length < 30) continue;
+
+      // Se a linha for um divisor explícito
+      if (/^[⸻⸺—–\-_=🛑🔴📌\s]{3,}$/.test(l)) {
+        nonBulletLines.push('---DIVIDER---');
+        continue;
+      }
+
+      // Detectar versículos com referência no final da própria linha (ex: "... e O conheceram... Lucas 24:30-31")
+      const ref = isBibleRef(l);
+      if (ref && !isPureBibleRefLine(l)) {
+        const idx = l.lastIndexOf(ref);
+        if (idx !== -1) {
+          const prefix = l.substring(0, idx).trim();
+          const suffix = l.substring(idx).trim();
+          if (prefix) nonBulletLines.push(prefix);
+          if (suffix) nonBulletLines.push(suffix);
+          continue;
+        }
+      }
+
+      nonBulletLines.push(l);
+    }
+
+    const paras = [];
+    let cur = '';
+
+    for (let i = 0; i < nonBulletLines.length; i++) {
+      const line = nonBulletLines[i];
+      const cleanLine = line.replace(/\[\/?HL\]/g, '').trim();
+
+      if (cleanLine === '---DIVIDER---') {
+        if (cur) { paras.push(cur.trim()); cur = ''; }
+        paras.push('---DIVIDER---');
+        continue;
+      }
+
+      // Linha iniciada em minúscula é continuação obrigatória da frase anterior
+      if (cleanLine.length > 0 && /^[a-zà-ÿ]/.test(cleanLine)) {
+        if (cur) {
+          cur += ' ' + line;
+        } else if (paras.length > 0 && paras[paras.length - 1] !== '---DIVIDER---') {
+          paras[paras.length - 1] += ' ' + line;
+        } else {
+          cur = line;
+        }
+        continue;
+      }
+
+      const isRef = isPureBibleRefLine(line);
+      const isNumbered = /^\d{1,3}\s+(?:[A-Za-zÀ-ÿ\[“"'\u2026]|\.{2,})/.test(cleanLine);
+      const isHeading = isHeadingOrTopic(line);
+
+      if (i === 0 && isHeadingOrTopic(line)) {
+        paras.push(line);
+        continue;
+      }
+
+      if (isRef || isHeading) {
+        if (cur) { paras.push(cur.trim()); cur = ''; }
+        paras.push(line);
+        continue;
+      }
+
+      if (isNumbered) {
+        if (cur) { paras.push(cur.trim()); cur = ''; }
+        cur = line;
+        continue;
+      }
+
+      if (!cur) {
+        cur = line;
+      } else {
+        const prevEndsPunct = /[.!?…:;]$/.test(cur) || cur.endsWith('...');
+        if (!prevEndsPunct) {
+          cur += ' ' + line;
+        } else {
+          paras.push(cur.trim());
+          cur = line;
+        }
+      }
+    }
+    if (cur) paras.push(cur.trim());
+
+    return paras;
+  }
+
+  function propagateBibleReferences(slides) {
+    if (!Array.isArray(slides) || slides.length === 0) return slides;
+
+    // Propagação segura APENAS para a frente (Forward propagation):
+    for (let i = 0; i < slides.length - 1; i++) {
+      const s = slides[i];
+      if (!s || !s.reference) continue;
+      const ref = normalizeBibleRefName(s.reference).trim();
+
+      let j = i + 1;
+      while (j < slides.length) {
+        const next = slides[j];
+        if (!next) break;
+        if (next.reference && next.reference.trim()) break;
+        if (next.type === 'topic' || next.type === 'cinzel_cover' || next.type === 'cover' || next.type === 'title') break;
+
+        const nextText = (next.text || (next.runs ? next.runs.map(r => r.text).join('') : '')).trim();
+        const isQuoted = /^[“"']/.test(nextText) || /[”"']$/.test(nextText);
+        const isVerseType = next.type === 'verse' || next.type === 'versículo';
+
+        if (isVerseType || isQuoted) {
+          next.reference = ref;
+          next.type = 'verse';
+          if (next.runs) {
+            next.runs = buildRunsFromText(formatQuotes(nextText));
+          } else if (next.text) {
+            next.text = formatQuotes(next.text);
+          }
+          j++;
+        } else {
+          break;
+        }
+      }
+    }
+
+    return slides;
+  }
 
 function parseSermonOfflineBrowser(rawText) {
   const paras = reconstructParagraphs(rawText);
@@ -2145,10 +2338,13 @@ function parseSermonOfflineBrowser(rawText) {
 
   while (i < paras.length) {
     const para = paras[i];
+    if (para === '---DIVIDER---') { i++; continue; }
     const cleanPara = para.replace(/\[\/?HL\]/g, '').trim();
+    if (cleanPara.length === 0) { i++; continue; }
+    if (cleanPara.replace(/[⸻⸺—–\-_=🛑🔴📌\s]/g, '').length === 0) { i++; continue; }
 
-    // 1. Capa / Título do Sermão (Slide 1)
-    if (i === 0 && cleanPara.length < 90 && !isBibleRef(para)) {
+    // 1. Capa / Título do Sermão (apenas Slide 1 se NÃO for versículo)
+    if (i === 0 && isHeadingOrTopic(para) && cleanPara.length < 90 && !isBibleRef(para) && !/^\d{1,3}\s+/.test(cleanPara) && !/^[“"'\u2026]/.test(cleanPara)) {
       let l1 = cleanPara.toUpperCase();
       let l2 = '';
       const splitWords = ['TÊM PARTE', 'TEM PARTE', 'PARTE NA', 'PARTE DA'];
@@ -2171,8 +2367,101 @@ function parseSermonOfflineBrowser(rawText) {
       continue;
     }
 
-    // 2. Pergunta retórica de impacto
-    if (cleanPara.endsWith('?') && cleanPara.length < 90 && !isBibleRef(para)) {
+    // 2. Caso A: A referência bíblica está NO INÍCIO (Leading reference)
+    if (isPureBibleRefLine(para)) {
+      const ref = normalizeBibleRefName(isBibleRef(para));
+      const match = ref.match(/^(.+?)\s*(\d+)\s*[:.,]/);
+      const book = match ? match[1].trim() : ref.split(/[:.,]/)[0].trim();
+      const chapter = match ? match[2].trim() : '';
+
+      let j = i + 1;
+      const verseParas = [];
+      while (j < paras.length) {
+        const pCandidate = paras[j];
+        if (pCandidate === '---DIVIDER---' || isPureBibleRefLine(pCandidate) || isHeadingOrTopic(pCandidate)) {
+          break;
+        }
+        verseParas.push(pCandidate);
+        j++;
+      }
+
+      if (verseParas.length > 0) {
+        for (const vp of verseParas) {
+          const numMatch = vp.match(/^(?:\[HL\])?\s*(\d{1,3})\s*(?:\[\/HL\])?\s+(.*)$/s);
+          const vNum = numMatch ? numMatch[1] : null;
+          const vText = stripLeadingVerseNumber(numMatch ? numMatch[2] : vp);
+          const finalRef = (vNum && chapter) ? `${book} ${chapter}:${vNum}` : ref;
+          const chunks = splitTextByPunctuation(vText, 260);
+          chunks.forEach(chunk => {
+            slides.push({
+              type: 'verse',
+              reference: finalRef,
+              text: formatQuotes(chunk),
+              runs: buildRunsFromText(formatQuotes(chunk))
+            });
+          });
+        }
+        i = j;
+        continue;
+      } else {
+        i++;
+        continue;
+      }
+    }
+
+    // 3. Tópico / Título em destaque
+    if (isHeadingOrTopic(para)) {
+      slides.push({
+        type: 'topic',
+        text: cleanPara,
+        runs: buildRunsFromText(para)
+      });
+      i++;
+      continue;
+    }
+
+    // 4. Caso B: Referência no final do bloco (Trailing reference)
+    let nextRefIdx = -1;
+    for (let j = i; j < Math.min(i + 15, paras.length); j++) {
+      if (paras[j] === '---DIVIDER---') break;
+      if (isPureBibleRefLine(paras[j])) {
+        nextRefIdx = j;
+        break;
+      }
+      if (isHeadingOrTopic(paras[j])) {
+        break;
+      }
+    }
+
+    if (nextRefIdx !== -1) {
+      const ref = normalizeBibleRefName(isBibleRef(paras[nextRefIdx]));
+      const match = ref.match(/^(.+?)\s*(\d+)\s*[:.,]/);
+      const book = match ? match[1].trim() : ref.split(/[:.,]/)[0].trim();
+      const chapter = match ? match[2].trim() : '';
+      const precedingParas = paras.slice(i, nextRefIdx);
+
+      for (const p of precedingParas) {
+        const numMatch = p.match(/^(?:\[HL\])?\s*(\d{1,3})\s*(?:\[\/HL\])?\s+(.*)$/s);
+        const vNum = numMatch ? numMatch[1] : null;
+        const vText = stripLeadingVerseNumber(numMatch ? numMatch[2] : p);
+        const finalRef = (vNum && chapter) ? `${book} ${chapter}:${vNum}` : ref;
+        const chunks = splitTextByPunctuation(vText, 260);
+        chunks.forEach(chunk => {
+          slides.push({
+            type: 'verse',
+            reference: finalRef,
+            text: formatQuotes(chunk),
+            runs: buildRunsFromText(formatQuotes(chunk))
+          });
+        });
+      }
+
+      i = nextRefIdx + 1;
+      continue;
+    }
+
+    // 5. Pergunta retórica pastoril isolada
+    if (cleanPara.endsWith('?') && cleanPara.length < 90 && !isBibleRef(para) && !/^\d{1,3}\s+/.test(cleanPara) && !/^[“"'\u2026]/.test(cleanPara)) {
       const words = cleanPara.split(' ');
       let q1 = cleanPara;
       let q2 = '';
@@ -2192,279 +2481,19 @@ function parseSermonOfflineBrowser(rawText) {
       continue;
     }
 
-    // 3. Tópico / Título em destaque (All-caps ou seção)
-    if (isHeadingOrTopic(para)) {
-      slides.push({
-        type: 'topic',
-        runs: buildRunsFromText(para)
-      });
-      i++;
-      continue;
-    }
-
-    // 4. Caso A: A referência bíblica está NO INÍCIO (ex: Mateus 6:19-21, Provérbios 3:5-10, Marcos 5:22)
-    if (isPureBibleRefLine(para)) {
-      const ref = normalizeBibleRefName(isBibleRef(para));
-      const match = ref.match(/^(.+?)\s*(\d+)\s*[:.,]/);
-      const book = match ? match[1] : ref.split(/[:.,]/)[0];
-      const chapter = match ? match[2] : '';
-
-      // Coleta versículos subsequentes pertencentes a esta referência
-      let j = i + 1;
-      const verseParas = [];
-      while (j < paras.length) {
-        const pCandidate = paras[j];
-        if (isPureBibleRefLine(pCandidate) || isHeadingOrTopic(pCandidate) || (pCandidate.replace(/\[\/?HL\]/g, '').endsWith('?') && pCandidate.length < 90)) {
-          break;
-        }
-        verseParas.push(pCandidate);
-        j++;
-      }
-
-      if (verseParas.length > 0) {
-        for (const vp of verseParas) {
-          const numMatch = vp.match(/^(\d{1,3})\s+(.*)$/s);
-          if (numMatch) {
-            const vNum = numMatch[1];
-            const vText = stripLeadingVerseNumber(numMatch[2]);
-            const finalRef = chapter ? `${book} ${chapter}:${vNum}` : `${book}:${vNum}`;
-            const cleanLen = vText.replace(/\[\/?HL\]/g, '').length;
-            if (cleanLen > 210) {
-              const sentences = vText.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [vText];
-              let curSlide = '';
-              for (const s of sentences) {
-                const cand = (curSlide ? curSlide + ' ' : '') + s.trim();
-                if (cand.replace(/\[\/?HL\]/g, '').length > 210 && curSlide.length > 0) {
-                  slides.push({
-                    type: 'verse',
-                    reference: finalRef,
-                    runs: buildRunsFromText(formatQuotes(curSlide.trim()))
-                  });
-                  curSlide = s.trim();
-                } else {
-                  curSlide = cand;
-                }
-              }
-              if (curSlide.trim().length > 0) {
-                slides.push({
-                  type: 'verse',
-                  reference: finalRef,
-                  runs: buildRunsFromText(formatQuotes(curSlide.trim()))
-                });
-              }
-            } else {
-              slides.push({
-                type: 'verse',
-                reference: finalRef,
-                runs: buildRunsFromText(formatQuotes(vText))
-              });
-            }
-          } else {
-            const cleanVp = stripLeadingVerseNumber(vp);
-            const cleanLen = cleanVp.replace(/\[\/?HL\]/g, '').length;
-            if (cleanLen > 210) {
-              const sentences = cleanVp.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [cleanVp];
-              let curSlide = '';
-              for (const s of sentences) {
-                const cand = (curSlide ? curSlide + ' ' : '') + s.trim();
-                if (cand.replace(/\[\/?HL\]/g, '').length > 210 && curSlide.length > 0) {
-                  slides.push({
-                    type: 'verse',
-                    reference: ref,
-                    runs: buildRunsFromText(formatQuotes(curSlide.trim()))
-                  });
-                  curSlide = s.trim();
-                } else {
-                  curSlide = cand;
-                }
-              }
-              if (curSlide.trim().length > 0) {
-                slides.push({
-                  type: 'verse',
-                  reference: ref,
-                  runs: buildRunsFromText(formatQuotes(curSlide.trim()))
-                });
-              }
-            } else {
-              slides.push({
-                type: 'verse',
-                reference: ref,
-                runs: buildRunsFromText(formatQuotes(cleanVp))
-              });
-            }
-          }
-        }
-        i = j;
-        continue;
-      }
-    }
-
-    // 5. Caso B: Referência no final do bloco (ex: I Pedro 1:3-4, Gálatas 4:4-7, Neemias 6:15)
-    let nextRefIdx = -1;
-    for (let j = i; j < Math.min(i + 15, paras.length); j++) {
-      if (isPureBibleRefLine(paras[j])) {
-        nextRefIdx = j;
-        break;
-      }
-      if (isHeadingOrTopic(paras[j]) || (paras[j].replace(/\[\/?HL\]/g, '').endsWith('?') && paras[j].length < 90)) {
-        break;
-      }
-    }
-
-    if (nextRefIdx !== -1) {
-      const ref = normalizeBibleRefName(isBibleRef(paras[nextRefIdx]));
-      const precedingParas = paras.slice(i, nextRefIdx);
-
-      const hasNumberedVerses = precedingParas.some(p => /^\d{1,3}\s+[A-Za-zÀ-ÿ\[]/.test(p));
-      if (hasNumberedVerses) {
-        const match = ref.match(/^(.+?)\s*(\d+)\s*[:.,]/);
-        const book = match ? match[1] : ref.split(/[:.,]/)[0];
-        const chapter = match ? match[2] : '';
-
-        for (const p of precedingParas) {
-          const m = p.match(/^(\d{1,3})\s+(.*)$/);
-          if (m) {
-            const vNum = m[1];
-            const vText = stripLeadingVerseNumber(m[2]);
-            const finalRef = chapter ? `${book} ${chapter}:${vNum}` : `${book}:${vNum}`;
-            slides.push({
-              type: 'verse',
-              reference: finalRef,
-              runs: buildRunsFromText(formatQuotes(vText))
-            });
-          } else {
-            slides.push({
-              type: 'verse',
-              reference: ref,
-              runs: buildRunsFromText(formatQuotes(stripLeadingVerseNumber(p)))
-            });
-          }
-        }
-        i = nextRefIdx + 1;
-        continue;
-      }
-
-      let verseStartIndex = precedingParas.length - 1;
-      if (precedingParas.length >= 2 && precedingParas[precedingParas.length - 2].startsWith('Para remir')) {
-        verseStartIndex = precedingParas.length - 2;
-      }
-
-      for (let pIdx = 0; pIdx < precedingParas.length; pIdx++) {
-        const pText = precedingParas[pIdx];
-        if (pIdx < verseStartIndex) {
-          const sentences = pText.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [pText];
-          let curSlide = '';
-          for (const s of sentences) {
-            const cand = (curSlide ? curSlide + ' ' : '') + s.trim();
-            if (cand.length > 165 && curSlide.length > 0) {
-              slides.push({
-                type: 'reflection',
-                runs: buildRunsFromText(curSlide.trim())
-              });
-              curSlide = s.trim();
-            } else {
-              curSlide = cand;
-            }
-          }
-          if (curSlide.trim().length > 0) {
-            slides.push({
-              type: 'reflection',
-              runs: buildRunsFromText(curSlide.trim())
-            });
-          }
-        } else {
-          let fullVerseText = stripLeadingVerseNumber(pText);
-          if (pIdx === verseStartIndex && verseStartIndex < precedingParas.length - 1) {
-            const nextPara = precedingParas[pIdx + 1];
-            fullVerseText = `${fullVerseText} ${stripLeadingVerseNumber(nextPara)}`;
-            pIdx++;
-          }
-
-          if (ref.includes('1:3-4') || ref.includes('1:3,4')) {
-            const vSplitIdx = fullVerseText.indexOf(', para uma herança');
-            if (vSplitIdx !== -1) {
-              const part1 = fullVerseText.substring(0, vSplitIdx + 1).trim();
-              const part2 = fullVerseText.substring(vSplitIdx + 2).trim();
-              const match = ref.match(/^(.+?)\s*(\d+)\s*[:.,]/);
-              const book = match ? match[1] : ref.split(/[:.,]/)[0];
-              const chapter = match ? match[2] : '1';
-              slides.push({
-                type: 'verse',
-                reference: `${book} ${chapter}:3`,
-                runs: buildRunsFromText(formatQuotes(part1))
-              });
-              slides.push({
-                type: 'verse',
-                reference: `${book} ${chapter}:4`,
-                runs: buildRunsFromText(formatQuotes(part2))
-              });
-              continue;
-            }
-          }
-
-          const cleanLen = fullVerseText.replace(/\[\/?HL\]/g, '').length;
-          if (cleanLen > 210) {
-            const sentences = fullVerseText.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [fullVerseText];
-            let curSlide = '';
-            for (const s of sentences) {
-              const cand = (curSlide ? curSlide + ' ' : '') + s.trim();
-              if (cand.replace(/\[\/?HL\]/g, '').length > 210 && curSlide.length > 0) {
-                slides.push({
-                  type: 'verse',
-                  reference: ref,
-                  runs: buildRunsFromText(formatQuotes(curSlide.trim()))
-                });
-                curSlide = s.trim();
-              } else {
-                curSlide = cand;
-              }
-            }
-            if (curSlide.trim().length > 0) {
-              slides.push({
-                type: 'verse',
-                reference: ref,
-                runs: buildRunsFromText(formatQuotes(curSlide.trim()))
-              });
-            }
-          } else {
-            slides.push({
-              type: 'verse',
-              reference: ref,
-              runs: buildRunsFromText(formatQuotes(fullVerseText))
-            });
-          }
-        }
-      }
-
-      i = nextRefIdx + 1;
-      continue;
-    }
-
     // 6. Comentário pastoral fora de bloco de versículo
-    const sentences = para.match(/[^.!?]+[.!?]+|\s*[^.!?]+$/g) || [para];
-    let curSlide = '';
-    for (const s of sentences) {
-      const cand = (curSlide ? curSlide + ' ' : '') + s.trim();
-      if (cand.length > 165 && curSlide.length > 0) {
-        slides.push({
-          type: 'reflection',
-          runs: buildRunsFromText(curSlide.trim())
-        });
-        curSlide = s.trim();
-      } else {
-        curSlide = cand;
-      }
-    }
-    if (curSlide.trim().length > 0) {
+    const chunks = splitTextByPunctuation(cleanPara, 260);
+    chunks.forEach(chunk => {
       slides.push({
         type: 'reflection',
-        runs: buildRunsFromText(curSlide.trim())
+        text: chunk,
+        runs: buildRunsFromText(chunk)
       });
-    }
+    });
     i++;
   }
 
-  return slides.length > 0 ? slides : [{
+  return slides.length > 0 ? propagateBibleReferences(slides) : [{
     type: 'verse',
     reference: 'Sermão',
     runs: [{ text: rawText.substring(0, 200), highlight: false }]
@@ -2474,12 +2503,8 @@ function parseSermonOfflineBrowser(rawText) {
   // --- MOTOR ESPECIALIZADO DE SERMÃO / ROTEIRO DO TEAMS ---
   function parseTeamsDirectionTextBrowser(rawText, options = { onlyVerses: true }) {
     const onlyVerses = options.onlyVerses !== false;
-
-    const normalized = (rawText || '')
-      .replace(/\u00A0/g, ' ')
-      .replace(/\r\n/g, '\n');
-
-    const rawParagraphs = normalized
+    const cleanedText = cleanDividersAndEmojis(rawText);
+    const rawParagraphs = cleanedText
       .split(/\n\s*\n+/)
       .map(p => p.trim())
       .filter(Boolean);
@@ -2492,112 +2517,106 @@ function parseSermonOfflineBrowser(rawText) {
       if (/^_{3,}$/.test(t)) return true;
       if (/^(?:segunda|terça|quarta|quinta|sexta|sábado|domingo)[-–—\s\w/]+/i.test(t) && t.length < 50) return true;
       if (/^📌\s*(?:sugestão|vamos|domingo|25\/\d{2}|ajuda para a obra)/i.test(t)) return true;
-      if (/^(?:podemos chamar|uma vez diante|vamos trabalhar|vamos orar|vamos entregar|vamos recolher)/i.test(t)) return true;
+      if (/^(?:podemos chamar|uma vez diante|vamos trabalhar|vamos orar|vamos entregar|vamos recolher)/i.test(t) && t.length < 60) return true;
       return false;
     };
 
-    for (let i = 0; i < rawParagraphs.length; i++) {
-      const p = rawParagraphs[i];
+    for (let pIdx = 0; pIdx < rawParagraphs.length; pIdx++) {
+      const p = rawParagraphs[pIdx];
+      let lines = p.split('\n').map(l => l.trim()).filter(Boolean);
+      if (lines.length === 0) continue;
 
-      if (/^_{3,}$/.test(p)) continue;
+      lines = joinBulletContinuationLines(lines);
 
-      // Padrão 1: “Versículo...” Referência (com citação entre aspas terminando na referência)
-      const inlineQuoteAndRef = p.match(/^[“"']\s*(.+?)\s*[”"']\s*([A-Za-z0-9À-ÿ\s.:,-]+)$/s);
-      if (inlineQuoteAndRef) {
-        const vText = inlineQuoteAndRef[1].replace(/\s+/g, ' ').trim();
-        const possibleRef = inlineQuoteAndRef[2].trim();
-        const refMatch = isBibleRef(possibleRef);
-        if (refMatch) {
-          parsedItems.push({
-            type: 'verse',
-            reference: normalizeBibleRefName(refMatch),
-            text: vText
-          });
-          continue;
+      // Se o parágrafo for inteiramente anotações do pregador (bullet points), pular do telão
+      if (lines.every(l => isPreacherBulletNote(l))) {
+        continue;
+      }
+
+      // Verificar se há referência bíblica em alguma linha
+      let refIdx = -1;
+      for (let lIdx = 0; lIdx < lines.length; lIdx++) {
+        if (isBibleRef(lines[lIdx])) {
+          refIdx = lIdx;
+          break;
         }
       }
 
-      const lines = p.split('\n').map(l => l.trim()).filter(Boolean);
-      const lastLine = lines[lines.length - 1];
+      if (refIdx !== -1) {
+        const refLine = lines[refIdx];
+        const foundRef = normalizeBibleRefName(isBibleRef(refLine));
 
-      // Padrão 2: Última linha do parágrafo é PURAMENTE uma referência bíblica
-      if (lines.length > 1 && isPureBibleRefLine(lastLine)) {
-        const refMatch = isBibleRef(lastLine);
-        const vText = lines.slice(0, lines.length - 1).join(' ').replace(/^[“"']|[”"']$/g, '').replace(/\s+/g, ' ').trim();
-        parsedItems.push({
-          type: 'verse',
-          reference: normalizeBibleRefName(refMatch),
-          text: vText
-        });
-        continue;
-      }
-
-      // Padrão 3: Versículo em P[i] e próximo parágrafo P[i+1] é uma referência isolada
-      if (i + 1 < rawParagraphs.length && isPureBibleRefLine(rawParagraphs[i + 1])) {
-        const refMatch = isBibleRef(rawParagraphs[i + 1]);
-        const vText = p.replace(/^[“"']|[”"']$/g, '').replace(/\s+/g, ' ').trim();
-        parsedItems.push({
-          type: 'verse',
-          reference: normalizeBibleRefName(refMatch),
-          text: vText
-        });
-        i++;
-        continue;
-      }
-
-      // Padrão 4: Referência bíblica no final da última linha
-      const trailingRefMatch = isBibleRef(lastLine);
-      if (trailingRefMatch && !lastLine.startsWith('(') && !lastLine.startsWith('•') && !lastLine.startsWith('📌')) {
-        const isDirective = /^(?:vamos|podemos|oração|sugestão|ajuda)/i.test(p);
-        if (!isDirective) {
-          const cleanRef = trailingRefMatch;
-          const pWithoutRef = p.replace(new RegExp(`\\s*${cleanRef.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\s*$`, 'i'), '').trim();
-          const vText = pWithoutRef.replace(/^[“"']|[”"']$/g, '').replace(/\s+/g, ' ').trim();
-          if (vText.length > 5) {
-            parsedItems.push({
-              type: 'verse',
-              reference: normalizeBibleRefName(cleanRef),
-              text: vText
-            });
-            continue;
+        let vText = '';
+        if (refIdx > 0) {
+          const candidateLines = lines.slice(0, refIdx).filter(l => !isPreacherBulletNote(l) && !isAdministrativeNoise(l) && !/^(?:📌|leitura\s*b[ií]blica|vers[ií]culo|texto\s*b[ií]blico|palavra)\b/i.test(l.replace(/^[🛑🔴📌\s*#]+|[🛑🔴📌\s*#]+$/g, '').trim()));
+          if (candidateLines.length > 0) {
+            vText = candidateLines.join(' ');
           }
         }
-      }
 
-      // Se NÃO for versículo, e a opção "Manter Explicações" estiver selecionada:
-      if (!onlyVerses) {
-        if (isAdministrativeNoise(p)) {
-          continue;
+        const linePrefix = refLine.replace(new RegExp(`\\s*${foundRef.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\s*$`, 'i'), '').trim();
+        if (linePrefix && !isPureBibleRefLine(refLine) && !/^(?:📌|leitura\s*b[ií]blica|vers[ií]culo|texto\s*b[ií]blico|palavra)\b/i.test(linePrefix.replace(/^[🛑🔴📌\s*#]+|[🛑🔴📌\s*#]+$/g, '').trim())) {
+          vText = (vText ? vText + ' ' : '') + linePrefix;
         }
 
-        if (p.includes('•')) {
-          const bulletLines = lines.filter(l => l.startsWith('•') || l.startsWith('-'));
-          for (const bl of bulletLines) {
-            const cleanBullet = bl.replace(/^[•\-\s]+/, '').trim();
-            if (cleanBullet.length > 5 && !isAdministrativeNoise(cleanBullet)) {
+        if (!vText && isPureBibleRefLine(refLine) && lines.length > 1) {
+          vText = lines.slice(refIdx + 1).filter(l => !isPreacherBulletNote(l) && !isAdministrativeNoise(l)).join(' ');
+        }
+
+        if (!vText && pIdx + 1 < rawParagraphs.length) {
+          const next = rawParagraphs[pIdx + 1];
+          if (!isHeadingOrTopic(next) && !isPureBibleRefLine(next) && !isAdministrativeNoise(next)) {
+            vText = next;
+            pIdx++;
+          }
+        }
+
+        if (!vText && pIdx > 0) {
+          const prev = rawParagraphs[pIdx - 1];
+          if (!isHeadingOrTopic(prev) && !isPureBibleRefLine(prev) && !isAdministrativeNoise(prev)) {
+            vText = prev;
+          }
+        }
+
+        vText = vText.replace(/^[“"']|[”"']$/g, '').trim();
+
+        if (vText.length > 5) {
+          parsedItems.push({
+            type: 'verse',
+            reference: foundRef,
+            text: vText
+          });
+        }
+
+        // Linhas após a referência bíblica (ex: avisos como "Lembrar de orar...")
+        if (!onlyVerses && refIdx < lines.length - 1) {
+          const afterRef = lines.slice(refIdx + 1).filter(l => !isPreacherBulletNote(l));
+          if (afterRef.length > 0) {
+            const joinedAfter = afterRef.join(' ').replace(/^[🛑🔴📌\s]+|[🛑🔴📌\s]+$/g, '').trim();
+            if (joinedAfter.length > 10 && !isAdministrativeNoise(joinedAfter)) {
               parsedItems.push({
-                type: 'reflection',
-                text: cleanBullet
+                type: 'topic',
+                text: joinedAfter
               });
             }
           }
-          continue;
         }
+        continue;
+      }
 
-        if (p.startsWith('🔴') || (p.endsWith('?') && p.length < 80)) {
-          const cleanHeading = p.replace(/^🔴\s*/, '').replace(/\(Palavra\)/i, '').trim();
-          parsedItems.push({
-            type: cleanHeading.endsWith('?') ? 'question_short' : 'topic',
-            text: cleanHeading
-          });
-          continue;
-        }
+      // Se NÃO for versículo bíblico e include topics/explicações estiver ativo
+      if (!onlyVerses) {
+        if (isAdministrativeNoise(p)) continue;
 
-        if (p.length > 20) {
-          parsedItems.push({
-            type: 'reflection',
-            text: p
-          });
+        const nonBulletLines = lines.filter(l => !isPreacherBulletNote(l));
+        if (nonBulletLines.length > 0) {
+          const joined = nonBulletLines.join(' ').replace(/^[🛑🔴📌\s]+|[🛑🔴📌\s]+$/g, '').trim();
+          if (joined.length > 3 && !isAdministrativeNoise(joined) && !joined.endsWith('etc.)')) {
+            parsedItems.push({
+              type: (isHeadingOrTopic(joined) || joined.length < 80) ? 'topic' : 'reflection',
+              text: joined
+            });
+          }
         }
       }
     }
@@ -2635,7 +2654,7 @@ function parseSermonOfflineBrowser(rawText) {
       }
     }
 
-    return slides.length > 0 ? slides : [{
+    return slides.length > 0 ? propagateBibleReferences(slides) : [{
       type: 'verse',
       reference: 'Direção formatada previamente',
       runs: [{ text: rawText.substring(0, 200), highlight: false }]
@@ -3145,8 +3164,8 @@ function parseSermonOfflineBrowser(rawText) {
       const shadowConfig = isCinzel
         ? { type: 'outer', angle: 90, blur: 4, offset: 2, opacity: 0.65, color: '000000' }
         : { type: 'outer', angle: 90, blur: 5, offset: 3, opacity: 0.75, color: '000000' };
-      const startX = isCinzel ? 0.41 : 0.9;
-      const textWidth = isCinzel ? 12.52 : 11.533;
+      const startX = isCinzel ? 0.25 : 0.9;
+      const textWidth = isCinzel ? 12.83 : 11.533;
       const slideAlign = isCinzel ? 'center' : (isLeftAlign ? 'left' : 'center');
 
       // --- SLIDE DE CAPA / TÍTULO NO CINZEL (SLIDE 1) ---
@@ -3268,22 +3287,70 @@ function parseSermonOfflineBrowser(rawText) {
       } else if (type === 'verse' || type === 'versículo') {
         const textLength = (item.runs || []).reduce((acc, r) => acc + (r.text || '').length, 0);
         let fontSize = 54;
+        let verseY = isCinzel ? 1.3 : 1.1;
+        let verseH = isCinzel ? 3.6 : 4.6;
+        let refY = isCinzel ? 5.45 : 5.85;
+
         if (isCinzel) {
-          if (textLength <= 90) fontSize = 54;
-          else if (textLength <= 140) fontSize = 48;
-          else if (textLength <= 200) fontSize = 44;
-          else fontSize = 40;
+          if (textLength <= 45) {
+            fontSize = 70;
+            verseY = 2.0;
+            verseH = 2.1;
+            refY = 4.45;
+          } else if (textLength <= 90) {
+            fontSize = 54;
+            verseY = 1.6;
+            verseH = 2.7;
+            refY = 5.00;
+          } else if (textLength <= 150) {
+            fontSize = 48;
+            verseY = 1.3;
+            verseH = 3.6;
+            refY = 5.45;
+          } else if (textLength <= 210) {
+            fontSize = 42;
+            verseY = 1.1;
+            verseH = 4.3;
+            refY = 5.70;
+          } else {
+            fontSize = 38;
+            verseY = 0.9;
+            verseH = 4.6;
+            refY = 5.80;
+          }
         } else {
-          if (textLength <= 80) fontSize = 68;
-          else if (textLength <= 140) fontSize = 60;
-          else if (textLength <= 200) fontSize = 54;
-          else fontSize = 48;
+          if (textLength <= 50) {
+            fontSize = 76;
+            verseY = 1.8;
+            verseH = 2.4;
+            refY = 4.80;
+          } else if (textLength <= 90) {
+            fontSize = 68;
+            verseY = 1.5;
+            verseH = 3.0;
+            refY = 5.20;
+          } else if (textLength <= 150) {
+            fontSize = 60;
+            verseY = 1.2;
+            verseH = 3.8;
+            refY = 5.60;
+          } else if (textLength <= 210) {
+            fontSize = 52;
+            verseY = 1.1;
+            verseH = 4.4;
+            refY = 5.85;
+          } else {
+            fontSize = 46;
+            verseY = 0.9;
+            verseH = 4.7;
+            refY = 5.95;
+          }
         }
 
         const runs = (item.runs || []).map(r => ({
           text: (r.text || '').replace(/\[\/?HL\]/g, ''),
           options: {
-            fontFace: isCinzel ? (r.highlight ? 'Cinzel Black' : 'Cinzel Bold') : pptxFontFace,
+            fontFace: isCinzel ? (r.highlight ? 'Cinzel Black' : (item.fontFace || 'Cinzel Bold')) : pptxFontFace,
             fontSize: fontSize,
             color: r.highlight ? highlightColor : baseTextColor,
             bold: true,
@@ -3293,9 +3360,9 @@ function parseSermonOfflineBrowser(rawText) {
 
         slide.addText(runs, {
           x: startX,
-          y: isCinzel ? 1.2 : 1.1,
+          y: verseY,
           w: textWidth,
-          h: 4.6,
+          h: verseH,
           valign: 'middle',
           align: slideAlign,
           margin: 0,
@@ -3305,7 +3372,7 @@ function parseSermonOfflineBrowser(rawText) {
         if (item.reference) {
           slide.addText(item.reference.toUpperCase(), {
             x: startX,
-            y: isCinzel ? 5.75 : 5.85,
+            y: refY,
             w: textWidth,
             h: isCinzel ? 0.6 : 0.8,
             valign: 'middle',
@@ -3336,9 +3403,9 @@ function parseSermonOfflineBrowser(rawText) {
         const runs = (item.runs || []).map(r => ({
           text: (r.text || '').replace(/\[\/?HL\]/g, ''),
           options: {
-            fontFace: isCinzel ? 'Cinzel Bold' : pptxFontFace,
+            fontFace: isCinzel ? (r.highlight ? 'Cinzel Black' : (item.fontFace || 'Cinzel Bold')) : pptxFontFace,
             fontSize: fontSize,
-            color: baseTextColor,
+            color: r.highlight ? highlightColor : baseTextColor,
             bold: true,
             shadow: shadowConfig
           }
@@ -3376,20 +3443,39 @@ function parseSermonOfflineBrowser(rawText) {
       } else {
         // topic / outros
         const textLength = (item.runs || []).reduce((acc, r) => acc + (r.text || '').length, 0);
-        let fontSize = 66;
+        let fontSize = 54;
+        let topicY = 2.1;
+        let topicH = 3.0;
+
         if (isCinzel) {
-          if (textLength < 45) fontSize = 64;
-          else if (textLength > 90) fontSize = 48;
-          else fontSize = 54;
+          if (textLength < 35) {
+            fontSize = 66;
+            topicY = 2.4;
+            topicH = 2.6;
+          } else if (textLength < 70) {
+            fontSize = 56;
+            topicY = 2.1;
+            topicH = 3.0;
+          } else if (textLength > 120) {
+            fontSize = 44;
+            topicY = 1.8;
+            topicH = 3.6;
+          } else {
+            fontSize = 50;
+            topicY = 2.0;
+            topicH = 3.2;
+          }
         } else {
           if (textLength < 40) fontSize = 78;
           else if (textLength > 90) fontSize = 54;
+          topicY = 1.6;
+          topicH = 4.2;
         }
 
         const runs = (item.runs || []).map(r => ({
           text: (r.text || '').replace(/\[\/?HL\]/g, ''),
           options: {
-            fontFace: isCinzel ? (r.highlight ? 'Cinzel Black' : 'Cinzel Bold') : pptxFontFace,
+            fontFace: isCinzel ? (r.highlight ? 'Cinzel Black' : (item.fontFace || 'Cinzel Bold')) : pptxFontFace,
             fontSize: fontSize,
             color: r.highlight ? highlightColor : baseTextColor,
             bold: true,
@@ -3399,9 +3485,9 @@ function parseSermonOfflineBrowser(rawText) {
 
         slide.addText(runs, {
           x: startX,
-          y: 1.6,
+          y: topicY,
           w: textWidth,
-          h: 4.2,
+          h: topicH,
           valign: 'middle',
           align: slideAlign,
           margin: 0,
@@ -8227,10 +8313,12 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
       ];
 
       const models = [
-        'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash',
-        'gemini-1.5-flash'
+        'gemini-3.5-flash-lite',
+        'gemini-flash-lite-latest',
+        'gemini-3-flash-preview',
+        'gemini-3.5-flash',
+        'gemini-3.8-flash',
+        'gemini-flash-latest'
       ];
 
       let jsonResult = null;
@@ -8243,7 +8331,7 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
             enhanceAiLoadingText.textContent = `Consultando modelo de IA (${model})...`;
           }
           const controller = new AbortController();
-          timeoutId = setTimeout(() => controller.abort(), 20000);
+          timeoutId = setTimeout(() => controller.abort(), 30000);
 
           const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
             method: 'POST',
@@ -8266,8 +8354,9 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
           const data = await res.json();
           if (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) {
             const rawText = data.candidates[0].content.parts[0].text;
-            const cleaned = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
-            jsonResult = JSON.parse(cleaned);
+            const cleaned = rawText.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+            const parsed = JSON.parse(cleaned);
+            jsonResult = Array.isArray(parsed) ? parsed[0] : parsed;
             if (jsonResult) break;
           }
         } catch (e) {

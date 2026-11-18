@@ -1135,7 +1135,7 @@
             const apiKey = localStorage.getItem('GEMINI_API_KEY') || DEFAULT_GEMINI_KEY;
             if (apiKey && (!foundText || version !== 'ACF')) {
                 try {
-                    const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+                    const models = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3-flash-preview', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest'];
                     const prompt = `Retorne o texto exato de "${ref}" na versão "${version}" da Bíblia Sagrada em português. Mantenha a pontuação bíblica fiel. Responda exclusivamente um objeto JSON: {"reference": "${ref}", "version": "${version}", "text": "texto completo aqui"}`;
 
                     for (const model of models) {
@@ -1573,10 +1573,12 @@ TEXTO DO SERMÃO:
 ${rawExtractedSermonText || slides.map(s => s.elements.map(e => e.content).join(' ')).join('\n')}`;
 
         const models = [
-            'gemini-2.5-flash',
-            'gemini-2.5-flash-lite',
-            'gemini-2.0-flash',
-            'gemini-1.5-flash'
+            'gemini-3.5-flash-lite',
+            'gemini-flash-lite-latest',
+            'gemini-3-flash-preview',
+            'gemini-3.5-flash',
+            'gemini-3.8-flash',
+            'gemini-flash-latest'
         ];
         let success = false;
         let lastErr = null;
@@ -1677,7 +1679,7 @@ ${rawExtractedSermonText || slides.map(s => s.elements.map(e => e.content).join(
         "G[eê]nesis|Gn\\.?", "[EÊ]xodo|Ex\\.?", "Lev[ií]tico|Lv\\.?", "N[uú]meros|Nm\\.?", "Deuteron[oô]mio|Dt\\.?", "Josu[eé]|Js\\.?", "Ju[ií]zes|Jz\\.?", "Rute|Rt\\.?", "Esdras|Ed\\.?", "Neemias|Ne\\.?", "Ester|Et\\.?", "J[oó]", "Salmos?|Sl\\.?|Sal\\.?", "Prov[eé]rbios?|Pv\\.?|Prov\\.?", "Eclesiastes|Ec\\.?|Ecl\\.?", "C[aâ]nticos|Cantares|Ct\\.?", "Isa[ií]as|Is\\.?", "Jeremias|Jr\\.?", "Lamenta[cç][oõ]es|Lm\\.?", "Ezequiel|Ez\\.?", "Daniel|Dn\\.?", "Os[eé]ias|Os\\.?", "Joel|Jl\\.?", "Am[oó]s|Am\\.?", "Obadias|Ob\\.?", "Jonas|Jn\\.?", "Miqu[eé]ias|Mq\\.?", "Naum|Na\\.?", "Habacuque|Hc\\.?", "Sofonias|Sf\\.?", "Ageu|Ag\\.?", "Zacarias|Zc\\.?", "Malaquias|Ml\\.?", "Mateus|Mt\\.?|Mat\\.?", "Marcos|Mc\\.?|Marc\\.?", "Lucas|Lc\\.?|Luc\\.?", "Jo[aã]o|Jo\\.?", "Atos|At\\.?", "Romanos|Rm\\.?|Rom\\.?", "G[aá]latas|Gl\\.?|Gal\\.?", "Ef[eé]sios|Ef\\.?", "Filipenses|Fp\\.?|Fil\\.?", "Colossenses|Cl\\.?|Col\\.?", "Tito|Tt\\.?", "Filemom|Filemon|Fm\\.?", "Hebreus|Hb\\.?|Heb\\.?", "Tiago|Tg\\.?", "Judas|Jd\\.?", "Apocalipse|Ap\\.?|Apoc\\.?"
     ].join("|");
 
-    const BIB_REGEX = new RegExp(`(?:${BOOK_NAMES})\\s+\\d+\\s*[:.,]\\s*\\d+(?:\\s*[-–—a]\\s*\\d+)?(?:,\\s*\\d+)*`, 'i');
+    const BIB_REGEX = new RegExp(`(?:${BOOK_NAMES})\\s*\\d+\\s*[:.,]\\s*\\d+(?:\\s*[-–—a]\\s*\\d+)?(?:,\\s*\\d+)*`, 'i');
 
     function isRef(l) { const m = l.match(BIB_REGEX); return m ? m[0] : null; }
     function isPureRef(l) { const m = isRef(l); return m ? l.trim().length <= m.length+8 : false; }
@@ -1685,6 +1687,8 @@ ${rawExtractedSermonText || slides.map(s => s.elements.map(e => e.content).join(
         const trimmed = l.replace(/^[⸻\-_\s*#]+|[⸻\-_\s*#]+$/g, '').trim();
         if (trimmed.length < 3) return false;
         if (isRef(trimmed)) return false;
+        if (/^\d{1,3}\s+(?:[A-Za-zÀ-ÿ\[“"'\u2026]|\.{2,})/.test(trimmed)) return false;
+        if (/^[“"'\u2026]|\.{2,}/.test(trimmed)) return false;
         if (trimmed.endsWith(':') && trimmed.length < 80) return true;
         if (/^\d{1,2}[\.\)]\s+[A-ZÀ-Ý]/.test(trimmed) && trimmed.length < 85) return true;
         const letters = trimmed.replace(/[^a-zA-ZÀ-ÿ]/g, '');
@@ -1695,10 +1699,14 @@ ${rawExtractedSermonText || slides.map(s => s.elements.map(e => e.content).join(
         return false;
     }
     function normRef(ref) {
-        return ref
+        if (!ref) return '';
+        let r = ref
             .replace(/^I\s+/i, '1 ').replace(/^II\s+/i, '2 ').replace(/^III\s+/i, '3 ')
             .replace(/^1[ºª°]\s*/i, '1 ').replace(/^2[ºª°]\s*/i, '2 ').replace(/^3[ºª°]\s*/i, '3 ')
             .replace(/^Primeir[oa]\s+/i, '1 ').replace(/^Segund[oa]\s+/i, '2 ').replace(/^Terceir[oa]\s+/i, '3 ');
+        r = r.replace(/^([123])([A-Za-zÀ-ÿ]+)/, '$1 $2');
+        r = r.replace(/^((?:[123]\s+)?[A-Za-zÀ-ÿ]+)(\d+.*)$/, '$1 $2');
+        return r.trim();
     }
     function fmtQuote(t) {
         let x = (t || '').trim();

@@ -22,6 +22,56 @@ function ensureCurlyQuotes(runs) {
   return runs;
 }
 
+function propagateBibleReferences(slides) {
+  if (!Array.isArray(slides) || slides.length === 0) return slides;
+
+  const isHeading = (s) => {
+    if (!s) return false;
+    if (s.type === 'topic' || s.type === 'cinzel_cover' || s.type === 'cinzel_question' || s.type === 'cover' || s.type === 'title') return true;
+    const txt = (s.text || (s.runs ? s.runs.map(r => r.text).join('') : '')).trim();
+    if (typeof isHeadingOrTopic === 'function' && isHeadingOrTopic(txt)) return true;
+    return false;
+  };
+
+  const getSlideText = (s) => {
+    return (s.text || (s.runs ? s.runs.map(r => r.text).join('') : '')).trim();
+  };
+
+  // Propagação segura APENAS para a frente (Forward propagation):
+  // Se um versículo foi dividido em múltiplos slides (ex: chunk 1, chunk 2)
+  // e o primeiro slide tem referência mas os seguintes ficaram sem referência
+  for (let i = 0; i < slides.length - 1; i++) {
+    const s = slides[i];
+    if (!s || !s.reference) continue;
+    const ref = s.reference.trim();
+
+    let j = i + 1;
+    while (j < slides.length) {
+      const next = slides[j];
+      if (!next) break;
+      if (next.reference && next.reference.trim()) break; // Já tem sua própria referência
+      if (isHeading(next)) break; // Tópico ou título é barreira
+
+      const nextText = getSlideText(next);
+      const isQuoted = /^[“"']/.test(nextText) || /[”"']$/.test(nextText);
+      const isVerseType = next.type === 'verse' || next.type === 'versículo';
+
+      if (isVerseType || isQuoted) {
+        next.reference = ref;
+        next.type = 'verse';
+        if (next.runs) {
+          ensureCurlyQuotes(next.runs);
+        }
+        j++;
+      } else {
+        break;
+      }
+    }
+  }
+
+  return slides;
+}
+
 /**
  * Builds a 16:9 Full HD presentation adhering strictly to the church's sermon style.
  * Supports multiple official themes:
@@ -34,13 +84,26 @@ function ensureCurlyQuotes(runs) {
  * @param {string} outputFilePath - Output path for the .pptx file.
  */
 async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
+  let options = {};
+  if (typeof bgImagePath === 'object' && bgImagePath !== null) {
+    options = bgImagePath;
+    bgImagePath = options.bgImagePath || options.bgImage || null;
+    outputFilePath = options.outputFilePath || outputFilePath;
+  }
+  bgImagePath = typeof bgImagePath === 'string' ? bgImagePath : null;
+  outputFilePath = outputFilePath || path.join(__dirname, 'downloads', `sermon_${Date.now()}.pptx`);
+
   const pptx = new PptxGenJS();
   pptx.defineLayout({ name: 'CHURCH_FULL_HD', width: 13.333, height: 7.5 });
   pptx.layout = 'CHURCH_FULL_HD';
 
+  // Blindagem Universal: Propagar referência bíblica em todas as telas de uma passagem (ex: 1 Samuel 11:20-26)
+  slidesData = propagateBibleReferences(slidesData);
+
   const isCinzelPresentation = (bgImagePath && (bgImagePath.includes('cinzel') || bgImagePath.includes('nobre'))) ||
+    options.theme === 'cinzel' || options.theme === 'theme_cinzel' || options.theme === 'nobre' ||
     slidesData.some(s => s && (
-      (s.bgImage && (s.bgImage.includes('cinzel') || s.bgImage.includes('nobre'))) ||
+      (s.bgImage && typeof s.bgImage === 'string' && (s.bgImage.includes('cinzel') || s.bgImage.includes('nobre'))) ||
       s.theme === 'cinzel' || s.theme === 'theme_cinzel' || s.theme === 'nobre' ||
       s.fontFace === 'Cinzel'
     ));
@@ -103,8 +166,8 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
 
     const defaultAlign = isCinzel ? 'center' : 'left';
     const isLeftAlign = item.align ? item.align === 'left' : defaultAlign === 'left';
-    const startX = isCinzel ? 0.41 : 0.9;
-    const textWidth = isCinzel ? 12.52 : 11.533; // Margens ideais no Cinzel para 16:9 widescreen
+    const startX = isCinzel ? 0.25 : 0.9;
+    const textWidth = isCinzel ? 12.83 : 11.533; // Margens ideais no Cinzel para 16:9 widescreen
 
     const defaultFontFace = isCinzel ? 'Cinzel Bold' : 'Bahnschrift SemiBold Condensed';
     const pptxFontFace = item.fontFace || defaultFontFace;
@@ -238,16 +301,64 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
       }
       const textLength = item.runs.reduce((acc, r) => acc + (r.text || '').length, 0);
       let fontSize = 54;
+      let verseY = isCinzel ? 1.3 : 1.1;
+      let verseH = isCinzel ? 3.6 : 4.6;
+      let refY = isCinzel ? 5.45 : 5.85;
+
       if (isCinzel) {
-        if (textLength <= 90) fontSize = 54;
-        else if (textLength <= 140) fontSize = 48;
-        else if (textLength <= 200) fontSize = 44;
-        else fontSize = 40;
+        if (textLength <= 45) {
+          fontSize = 70;
+          verseY = 2.0;
+          verseH = 2.1;
+          refY = 4.45;
+        } else if (textLength <= 90) {
+          fontSize = 54;
+          verseY = 1.6;
+          verseH = 2.7;
+          refY = 5.00;
+        } else if (textLength <= 150) {
+          fontSize = 48;
+          verseY = 1.3;
+          verseH = 3.6;
+          refY = 5.45;
+        } else if (textLength <= 210) {
+          fontSize = 42;
+          verseY = 1.1;
+          verseH = 4.3;
+          refY = 5.70;
+        } else {
+          fontSize = 38;
+          verseY = 0.9;
+          verseH = 4.6;
+          refY = 5.80;
+        }
       } else {
-        if (textLength <= 80) fontSize = 68;
-        else if (textLength <= 140) fontSize = 60;
-        else if (textLength <= 200) fontSize = 54;
-        else fontSize = 48;
+        if (textLength <= 50) {
+          fontSize = 76;
+          verseY = 1.8;
+          verseH = 2.4;
+          refY = 4.80;
+        } else if (textLength <= 90) {
+          fontSize = 68;
+          verseY = 1.5;
+          verseH = 3.0;
+          refY = 5.20;
+        } else if (textLength <= 150) {
+          fontSize = 60;
+          verseY = 1.2;
+          verseH = 3.8;
+          refY = 5.60;
+        } else if (textLength <= 210) {
+          fontSize = 52;
+          verseY = 1.1;
+          verseH = 4.4;
+          refY = 5.85;
+        } else {
+          fontSize = 46;
+          verseY = 0.9;
+          verseH = 4.7;
+          refY = 5.95;
+        }
       }
 
       const runs = item.runs.map(r => ({
@@ -264,9 +375,9 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
       // Caixa 1: Texto do Versículo
       slide.addText(runs, {
         x: startX,
-        y: isCinzel ? 1.2 : 1.1,
+        y: verseY,
         w: textWidth,
-        h: 4.6,
+        h: verseH,
         valign: 'middle',
         align: isCinzel ? 'center' : (isLeftAlign ? 'left' : 'center'),
         margin: 0,
@@ -277,7 +388,7 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
       if (item.reference) {
         slide.addText(item.reference.toUpperCase(), {
           x: startX,
-          y: isCinzel ? 5.75 : 5.85,
+          y: refY,
           w: textWidth,
           h: isCinzel ? 0.6 : 0.8,
           valign: 'middle',
@@ -328,16 +439,16 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
         wrap: true
       });
 
-      if (item.reference && !isCinzel) {
+      if (item.reference) {
         slide.addText(item.reference.toUpperCase(), {
           x: startX,
-          y: 5.85,
+          y: isCinzel ? 5.60 : 5.85,
           w: textWidth,
-          h: 0.8,
+          h: isCinzel ? 0.6 : 0.8,
           valign: 'middle',
-          align: isLeftAlign ? 'left' : 'center',
-          fontFace: pptxFontFace,
-          fontSize: 34,
+          align: isCinzel ? 'center' : (isLeftAlign ? 'left' : 'center'),
+          fontFace: isCinzel ? 'Cinzel' : pptxFontFace,
+          fontSize: isCinzel ? 28 : 34,
           color: refColor,
           bold: true,
           margin: 0,
@@ -349,11 +460,28 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
     // --- OUTROS TÓPICOS / CABEÇALHOS GERAIS ---
     } else {
       const textLength = item.runs.reduce((acc, r) => acc + (r.text || '').length, 0);
-      let fontSize = 66;
+      let fontSize = 54;
+      let topicY = 2.1;
+      let topicH = 3.0;
+
       if (isCinzel) {
-        if (textLength < 45) fontSize = 64;
-        else if (textLength > 90) fontSize = 48;
-        else fontSize = 54;
+        if (textLength < 35) {
+          fontSize = 66;
+          topicY = 2.4;
+          topicH = 2.6;
+        } else if (textLength < 70) {
+          fontSize = 56;
+          topicY = 2.1;
+          topicH = 3.0;
+        } else if (textLength > 120) {
+          fontSize = 44;
+          topicY = 1.8;
+          topicH = 3.8;
+        } else {
+          fontSize = 50;
+          topicY = 1.9;
+          topicH = 3.4;
+        }
       } else {
         if (textLength < 40) fontSize = 78;
         else if (textLength > 90) fontSize = 54;
@@ -364,7 +492,7 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
         options: {
           fontFace: isCinzel ? (r.highlight ? 'Cinzel Black' : (item.fontFace || 'Cinzel Bold')) : pptxFontFace,
           fontSize: fontSize,
-          color: r.highlight ? highlightColor : baseTextColor,
+          color: r.highlight ? highlightColor : (isCinzel ? highlightColor : baseTextColor),
           bold: true,
           shadow: shadowConfig
         }
@@ -372,9 +500,9 @@ async function buildSermonPptx(slidesData, bgImagePath, outputFilePath) {
 
       slide.addText(runs, {
         x: startX,
-        y: 1.6,
+        y: isCinzel ? topicY : 1.6,
         w: textWidth,
-        h: 4.2,
+        h: isCinzel ? topicH : 4.2,
         valign: 'middle',
         align: isCinzel ? 'center' : (isLeftAlign ? 'left' : 'center'),
         margin: 0,
