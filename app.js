@@ -3213,11 +3213,11 @@ function parseSermonOfflineBrowser(rawText) {
         }
 
         slide.addText(r1, {
-          x: 0.57,
-          y: 2.69,
-          w: 12.19,
-          h: 1.11,
-          align: 'left',
+          x: l2 ? 0.57 : startX,
+          y: l2 ? 2.69 : 2.70,
+          w: l2 ? 12.19 : textWidth,
+          h: l2 ? 1.11 : 2.20,
+          align: l2 ? 'left' : 'center',
           valign: 'middle',
           margin: 0,
           wrap: true
@@ -3258,11 +3258,11 @@ function parseSermonOfflineBrowser(rawText) {
         slide.addText([
           { text: q1, options: { fontFace: 'Cinzel Bold', fontSize: 54, color: 'E1D3C1', bold: true, shadow: shadowConfig } }
         ], {
-          x: 1.33,
-          y: 2.93,
-          w: 10.33,
-          h: 1.01,
-          align: 'left',
+          x: q2 ? 1.33 : startX,
+          y: q2 ? 2.93 : 2.50,
+          w: q2 ? 10.33 : textWidth,
+          h: q2 ? 1.01 : 2.50,
+          align: q2 ? 'left' : 'center',
           valign: 'middle',
           margin: 0,
           wrap: true
@@ -3287,65 +3287,40 @@ function parseSermonOfflineBrowser(rawText) {
       } else if (type === 'verse' || type === 'versículo') {
         const textLength = (item.runs || []).reduce((acc, r) => acc + (r.text || '').length, 0);
         let fontSize = 54;
-        let verseY = isCinzel ? 1.3 : 1.1;
-        let verseH = isCinzel ? 3.6 : 4.6;
-        let refY = isCinzel ? 5.45 : 5.85;
-
         if (isCinzel) {
           if (textLength <= 45) {
-            fontSize = 70;
-            verseY = 2.0;
-            verseH = 2.1;
-            refY = 4.45;
+            fontSize = 68;
           } else if (textLength <= 90) {
             fontSize = 54;
-            verseY = 1.6;
-            verseH = 2.7;
-            refY = 5.00;
           } else if (textLength <= 150) {
             fontSize = 48;
-            verseY = 1.3;
-            verseH = 3.6;
-            refY = 5.45;
           } else if (textLength <= 210) {
             fontSize = 42;
-            verseY = 1.1;
-            verseH = 4.3;
-            refY = 5.70;
           } else {
             fontSize = 38;
-            verseY = 0.9;
-            verseH = 4.6;
-            refY = 5.80;
           }
         } else {
           if (textLength <= 50) {
-            fontSize = 76;
-            verseY = 1.8;
-            verseH = 2.4;
-            refY = 4.80;
+            fontSize = 74;
           } else if (textLength <= 90) {
-            fontSize = 68;
-            verseY = 1.5;
-            verseH = 3.0;
-            refY = 5.20;
+            fontSize = 64;
           } else if (textLength <= 150) {
-            fontSize = 60;
-            verseY = 1.2;
-            verseH = 3.8;
-            refY = 5.60;
+            fontSize = 56;
           } else if (textLength <= 210) {
-            fontSize = 52;
-            verseY = 1.1;
-            verseH = 4.4;
-            refY = 5.85;
+            fontSize = 48;
           } else {
-            fontSize = 46;
-            verseY = 0.9;
-            verseH = 4.7;
-            refY = 5.95;
+            fontSize = 42;
           }
         }
+
+        const hasRef = !!(item.reference && item.reference.trim());
+        // Centralização vertical matemática (valign: middle):
+        // Com referência, ocupa área útil superior (y=1.00 a 5.85, centro 3.425) e ref ancorada no rodapé (y=6.00)
+        // Sem referência, ocupa o centro absoluto do slide 16:9 (y=0.90 a 6.60, centro 3.75 - meio exato da tela)
+        const refY = isCinzel ? 6.00 : 6.05;
+        const refH = isCinzel ? 0.55 : 0.65;
+        const verseY = hasRef ? 1.00 : 0.90;
+        const verseH = hasRef ? 4.85 : 5.70;
 
         const runs = (item.runs || []).map(r => ({
           text: (r.text || '').replace(/\[\/?HL\]/g, ''),
@@ -3369,12 +3344,12 @@ function parseSermonOfflineBrowser(rawText) {
           wrap: true
         });
 
-        if (item.reference) {
+        if (hasRef) {
           slide.addText(item.reference.toUpperCase(), {
             x: startX,
             y: refY,
             w: textWidth,
-            h: isCinzel ? 0.6 : 0.8,
+            h: refH,
             valign: 'middle',
             align: slideAlign,
             fontFace: isCinzel ? 'Cinzel' : pptxFontFace,
@@ -3400,6 +3375,12 @@ function parseSermonOfflineBrowser(rawText) {
           else fontSize = 44;
         }
 
+        const hasRef = !!(item.reference && item.reference.trim());
+        const refY = isCinzel ? 6.00 : 6.05;
+        const refH = isCinzel ? 0.55 : 0.65;
+        const reflY = hasRef ? 1.00 : 0.90;
+        const reflH = hasRef ? 4.85 : 5.70;
+
         const runs = (item.runs || []).map(r => ({
           text: (r.text || '').replace(/\[\/?HL\]/g, ''),
           options: {
@@ -3413,25 +3394,25 @@ function parseSermonOfflineBrowser(rawText) {
 
         slide.addText(runs, {
           x: startX,
-          y: isCinzel ? 1.5 : 1.1,
+          y: reflY,
           w: textWidth,
-          h: 4.5,
+          h: reflH,
           valign: 'middle',
           align: slideAlign,
           margin: 0,
           wrap: true
         });
 
-        if (item.reference && !isCinzel) {
+        if (hasRef) {
           slide.addText(item.reference.toUpperCase(), {
             x: startX,
-            y: 5.85,
+            y: refY,
             w: textWidth,
-            h: 0.8,
+            h: refH,
             valign: 'middle',
             align: slideAlign,
-            fontFace: pptxFontFace,
-            fontSize: 34,
+            fontFace: isCinzel ? 'Cinzel' : pptxFontFace,
+            fontSize: isCinzel ? 28 : 34,
             color: refColor,
             bold: true,
             margin: 0,
@@ -3444,33 +3425,26 @@ function parseSermonOfflineBrowser(rawText) {
         // topic / outros
         const textLength = (item.runs || []).reduce((acc, r) => acc + (r.text || '').length, 0);
         let fontSize = 54;
-        let topicY = 2.1;
-        let topicH = 3.0;
-
         if (isCinzel) {
           if (textLength < 35) {
             fontSize = 66;
-            topicY = 2.4;
-            topicH = 2.6;
           } else if (textLength < 70) {
             fontSize = 56;
-            topicY = 2.1;
-            topicH = 3.0;
           } else if (textLength > 120) {
             fontSize = 44;
-            topicY = 1.8;
-            topicH = 3.6;
           } else {
             fontSize = 50;
-            topicY = 2.0;
-            topicH = 3.2;
           }
         } else {
           if (textLength < 40) fontSize = 78;
           else if (textLength > 90) fontSize = 54;
-          topicY = 1.6;
-          topicH = 4.2;
         }
+
+        const hasRef = !!(item.reference && item.reference.trim());
+        const refY = isCinzel ? 6.00 : 6.05;
+        const refH = isCinzel ? 0.55 : 0.65;
+        const topicY = hasRef ? 1.00 : 0.90;
+        const topicH = hasRef ? 4.85 : 5.70;
 
         const runs = (item.runs || []).map(r => ({
           text: (r.text || '').replace(/\[\/?HL\]/g, ''),
@@ -3494,12 +3468,12 @@ function parseSermonOfflineBrowser(rawText) {
           wrap: true
         });
 
-        if (item.reference) {
+        if (hasRef) {
           slide.addText(item.reference.toUpperCase(), {
             x: startX,
-            y: isCinzel ? 5.75 : 5.85,
+            y: refY,
             w: textWidth,
-            h: isCinzel ? 0.6 : 0.8,
+            h: refH,
             valign: 'middle',
             align: slideAlign,
             fontFace: isCinzel ? 'Cinzel' : pptxFontFace,
@@ -4039,7 +4013,10 @@ function parseSermonOfflineBrowser(rawText) {
         }
 
         // 3. Centralização vertical harmoniosa (valign: middle)
-        const startY = topLimit + Math.max(0, (availableHeight - totalTextHeight) / 2);
+        const hasRef = !!(item.reference && item.reference.trim());
+        const effectiveTopLimit = 130;
+        const effectiveAvailableHeight = hasRef ? 700 : 820;
+        const startY = effectiveTopLimit + Math.max(0, (effectiveAvailableHeight - totalTextHeight) / 2);
 
         // Configuração de sombras idêntica ao PowerPoint
         ctx.shadowColor = isCinzel ? 'rgba(0, 0, 0, 0.7)' : 'rgba(0, 0, 0, 0.85)';
@@ -4063,8 +4040,8 @@ function parseSermonOfflineBrowser(rawText) {
           }
         }
 
-        // 5. Caixa 2: Referência Bíblica SEPARADA no rodapé (y = 880px, fontSize: 68px)
-        if (item.reference) {
+        // 5. Caixa 2: Referência Bíblica SEPARADA no rodapé
+        if (hasRef) {
           const refFontSize = isCinzel ? 56 : 68; // Proporção idêntica aos 28pt / 34pt do PowerPoint
           ctx.font = `bold ${refFontSize}px ${slideFontCss}`;
           ctx.fillStyle = refColor;
@@ -4074,7 +4051,7 @@ function parseSermonOfflineBrowser(rawText) {
           ctx.shadowOffsetY = 2;
 
           const refText = item.reference.toUpperCase();
-          const refY = isCinzel ? 860 : 880;
+          const refY = isCinzel ? 870 : 880;
 
           if (slideAlignLeft) {
             ctx.textAlign = 'left';

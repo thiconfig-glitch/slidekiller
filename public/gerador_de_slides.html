@@ -2186,7 +2186,7 @@ ${rawExtractedSermonText || slides.map(s => s.elements.map(e => e.content).join(
                         slide.addImage(opts);
                     }
                     else if(el.type === 'text') {
-                        opts.valign = 'top';
+                        opts.valign = el.valign || (el.isRef ? 'bottom' : 'middle');
                         opts.align = el.align || 'left';
                         opts.margin = 0;
                         opts.wrap = true;

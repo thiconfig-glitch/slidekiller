@@ -1197,8 +1197,8 @@ textarea:focus {
   height: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: space-between; /* Proporção Full HD: versículo na área superior/média, referência ancorada no rodapé */
-  padding: 14px 18px 12px 18px;
+  justify-content: space-between;
+  padding: 16px 18px 14px 18px;
   box-sizing: border-box;
 }
 
@@ -1215,6 +1215,7 @@ textarea:focus {
 .slide-preview-container.align-center .slide-preview-verse-box {
   align-items: center;
   text-align: center;
+  justify-content: center;
 }
 
 .slide-preview-text {
@@ -1261,6 +1262,7 @@ textarea:focus {
 .slide-preview-container.theme-cinzel .slide-preview-verse-box {
   align-items: center;
   text-align: center;
+  justify-content: center;
 }
 
 .slide-preview-container.theme-cinzel .slide-preview-text {
