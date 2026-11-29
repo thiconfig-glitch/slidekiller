@@ -9069,7 +9069,11 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
     async function saveServerUrl() {
       const raw = serverUrlInput ? serverUrlInput.value.trim().replace(/\/+$/, '') : '';
       if (!raw || !/^https?:\/\/[^/\s]+/i.test(raw)) {
-        showToast('Informe uma URL válida (ex: http://192.168.0.105:5050)', 'error');
+        showToast('Informe uma URL válida (ex: http://192.168.0.105:5050 ou https://...trycloudflare.com)', 'error');
+        return;
+      }
+      if (isNoBackendEnvironment && window.location.protocol === 'https:' && raw.startsWith('http://')) {
+        showToast('No GitHub Pages (HTTPS), use a URL HTTPS do túnel (ex: https://...trycloudflare.com).', 'error');
         return;
       }
       currentServerUrl = raw;
@@ -9160,7 +9164,10 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
         }
         if (data.status === 'done' && data.result) {
           const r = data.result;
-          const fileHref = r.proxy_download_url || r.download_url || '#';
+          const directFileUrl = r.filename
+            ? `${serverUrl.replace(/\/+$/, '')}/files/downloads/${encodeURIComponent(r.filename)}`
+            : r.download_url;
+          const fileHref = r.proxy_download_url || directFileUrl || '#';
           setJobState('Concluído', 'done', 'Arquivo pronto para download!');
           if (jobResult) jobResult.style.display = 'flex';
           if (resultTitle) resultTitle.textContent = r.title || r.filename || 'Download concluído';
