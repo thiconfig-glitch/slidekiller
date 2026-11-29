@@ -61,11 +61,13 @@ document.addEventListener('DOMContentLoaded', () => {
     'slidekiller': document.getElementById('view-slidekiller'),
     'pdf-to-pptx': document.getElementById('view-pdf-to-pptx'),
     'images-to-pptx': document.getElementById('view-images-to-pptx'),
+    'youtube-dl': document.getElementById('view-youtube-dl'),
   };
   const moduleActions = {
     'slidekiller': document.getElementById('actions-slidekiller'),
     'pdf-to-pptx': document.getElementById('actions-pdf-to-pptx'),
     'images-to-pptx': document.getElementById('actions-images-to-pptx'),
+    'youtube-dl': document.getElementById('actions-youtube-dl'),
   };
 
   let currentActiveModule = 'slidekiller';
@@ -8937,5 +8939,358 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
       }
     });
   }
+
+  // ==========================================
+  // MÓDULO 4: BAIXAR YOUTUBE (SERVIDOR S20 FE)
+  // ==========================================
+  function initYoutubeDownloaderModule() {
+    const viewYt = document.getElementById('view-youtube-dl');
+    if (!viewYt) return;
+
+    const STORAGE_KEY = 'slidekiller_s20fe_url';
+    const statusDot = document.getElementById('yt-status-dot');
+    const statusText = document.getElementById('yt-status-text');
+    const serverMeta = document.getElementById('yt-server-meta');
+    const configRow = document.getElementById('yt-config-row');
+    const serverUrlInput = document.getElementById('yt-server-url-input');
+    const btnToggleConfig = document.getElementById('btn-yt-toggle-config');
+    const btnSaveServer = document.getElementById('btn-yt-save-server');
+    const btnTestConnTop = document.getElementById('btn-yt-test-conn-top');
+
+    const videoUrlInput = document.getElementById('yt-video-url');
+    const btnPaste = document.getElementById('btn-yt-paste');
+    const optVideo = document.getElementById('yt-opt-video');
+    const optAudio = document.getElementById('yt-opt-audio');
+    const btnDownload = document.getElementById('btn-yt-download');
+
+    const jobCard = document.getElementById('yt-job-card');
+    const jobBadge = document.getElementById('yt-job-badge');
+    const jobMsg = document.getElementById('yt-job-msg');
+    const jobResult = document.getElementById('yt-job-result');
+    const resultTitle = document.getElementById('yt-result-title');
+    const resultMeta = document.getElementById('yt-result-meta');
+    const btnDownloadFile = document.getElementById('btn-yt-download-file');
+    const btnCopyLink = document.getElementById('btn-yt-copy-link');
+
+    const historyBox = document.getElementById('yt-history-box');
+    const historyList = document.getElementById('yt-history-list');
+
+    let currentServerUrl = (localStorage.getItem(STORAGE_KEY) || '').trim();
+    let pollTimer = null;
+    const sessionHistory = [];
+
+    if (serverUrlInput && currentServerUrl) {
+      serverUrlInput.value = currentServerUrl;
+    }
+
+    function formatDuration(sec) {
+      const total = Math.max(0, Math.round(Number(sec) || 0));
+      const m = Math.floor(total / 60);
+      const s = total % 60;
+      return `${m}:${String(s).padStart(2, '0')}`;
+    }
+
+    function setServerStatus(state, text, metaItems = []) {
+      if (statusDot) {
+        statusDot.classList.remove('online', 'offline');
+        if (state === 'online') statusDot.classList.add('online');
+        if (state === 'offline') statusDot.classList.add('offline');
+      }
+      if (statusText) statusText.textContent = text;
+      if (serverMeta) {
+        serverMeta.innerHTML = '';
+        if (metaItems.length > 0) {
+          metaItems.forEach(item => {
+            const span = document.createElement('span');
+            span.textContent = item;
+            serverMeta.appendChild(span);
+          });
+          serverMeta.style.display = 'flex';
+        } else {
+          serverMeta.style.display = 'none';
+        }
+      }
+    }
+
+    async function loadServerConfig() {
+      if (!isNoBackendEnvironment) {
+        try {
+          const resp = await fetch('/api/youtube/config');
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.serverUrl && !currentServerUrl) {
+              currentServerUrl = data.serverUrl;
+              localStorage.setItem(STORAGE_KEY, currentServerUrl);
+              if (serverUrlInput) serverUrlInput.value = currentServerUrl;
+            }
+          }
+        } catch (e) {}
+      }
+      if (!currentServerUrl && configRow) {
+        configRow.style.display = 'flex';
+      }
+    }
+
+    async function checkS20FeHealth(silent = false) {
+      const urlToTest = (serverUrlInput ? serverUrlInput.value.trim() : '') || currentServerUrl;
+      if (!urlToTest) {
+        setServerStatus('offline', 'Configure a URL do S20 FE (ex: http://192.168.0.105:5050)');
+        if (configRow) configRow.style.display = 'flex';
+        return false;
+      }
+
+      setServerStatus('checking', 'Verificando conexão com o S20 FE...');
+      try {
+        const endpoint = isNoBackendEnvironment
+          ? `${urlToTest.replace(/\/+$/, '')}/health`
+          : `/api/youtube/health?serverUrl=${encodeURIComponent(urlToTest)}`;
+        const resp = await fetch(endpoint);
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || `HTTP ${resp.status}`);
+        }
+
+        const meta = [];
+        if (data.battery_pct !== null && data.battery_pct !== undefined) meta.push(`🔋 Bateria: ${data.battery_pct}%`);
+        if (data.battery_temp_c !== null && data.battery_temp_c !== undefined) meta.push(`🌡️ Temp: ${data.battery_temp_c}°C`);
+        if (data.used_gb !== undefined && data.max_gb !== undefined) meta.push(`💾 Armazenamento: ${data.used_gb}/${data.max_gb} GB`);
+        if (data.active_jobs !== undefined) meta.push(`⚙️ Jobs ativos: ${data.active_jobs}`);
+
+        setServerStatus('online', `S20 FE Online (${urlToTest})`, meta);
+        if (!silent) showToast('S20 FE conectado com sucesso!', 'success');
+        return true;
+      } catch (err) {
+        setServerStatus('offline', `S20 FE Offline: ${err.message}`);
+        if (!silent) showToast(`Falha ao conectar no S20 FE: ${err.message}`, 'error');
+        return false;
+      }
+    }
+
+    async function saveServerUrl() {
+      const raw = serverUrlInput ? serverUrlInput.value.trim().replace(/\/+$/, '') : '';
+      if (!raw || !/^https?:\/\/[^/\s]+/i.test(raw)) {
+        showToast('Informe uma URL válida (ex: http://192.168.0.105:5050)', 'error');
+        return;
+      }
+      currentServerUrl = raw;
+      localStorage.setItem(STORAGE_KEY, currentServerUrl);
+
+      if (!isNoBackendEnvironment) {
+        try {
+          await fetch('/api/youtube/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ serverUrl: currentServerUrl })
+          });
+        } catch (e) {}
+      }
+
+      const ok = await checkS20FeHealth(false);
+      if (ok && configRow) {
+        configRow.style.display = 'none';
+      }
+    }
+
+    function renderHistory() {
+      if (!historyBox || !historyList) return;
+      if (sessionHistory.length === 0) {
+        historyBox.style.display = 'none';
+        return;
+      }
+      historyBox.style.display = 'block';
+      historyList.innerHTML = '';
+      sessionHistory.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'yt-history-item';
+
+        const info = document.createElement('div');
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = item.title || item.filename;
+        const metaEl = document.createElement('small');
+        metaEl.textContent = `${item.audioOnly ? '🎵 MP3' : '🎬 MP4'} • ${item.size_mb} MB • ${formatDuration(item.duration)}`;
+        info.appendChild(titleEl);
+        info.appendChild(metaEl);
+
+        const link = document.createElement('a');
+        link.className = 'btn btn-secondary btn-sm';
+        link.href = item.href;
+        link.download = item.filename || '';
+        link.textContent = '📥 Baixar';
+
+        row.appendChild(info);
+        row.appendChild(link);
+        historyList.appendChild(row);
+      });
+    }
+
+    function setJobState(badgeText, badgeClass, msgText) {
+      if (jobCard) jobCard.style.display = 'block';
+      if (jobBadge) {
+        jobBadge.textContent = badgeText;
+        jobBadge.className = 'yt-job-badge' + (badgeClass ? ` ${badgeClass}` : '');
+      }
+      if (jobMsg) jobMsg.textContent = msgText;
+    }
+
+    async function pollJob(jobId, serverUrl, audioOnly) {
+      if (pollTimer) clearTimeout(pollTimer);
+      try {
+        const endpoint = isNoBackendEnvironment
+          ? `${serverUrl.replace(/\/+$/, '')}/jobs/${encodeURIComponent(jobId)}`
+          : `/api/youtube/jobs/${encodeURIComponent(jobId)}?serverUrl=${encodeURIComponent(serverUrl)}`;
+        const resp = await fetch(endpoint);
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+
+        if (data.status === 'queued') {
+          setJobState('Na fila', '', 'Aguardando o S20 FE iniciar o download...');
+          pollTimer = setTimeout(() => pollJob(jobId, serverUrl, audioOnly), 2000);
+          return;
+        }
+        if (data.status === 'running') {
+          setJobState('Baixando', '', 'O S20 FE está baixando e processando o vídeo...');
+          pollTimer = setTimeout(() => pollJob(jobId, serverUrl, audioOnly), 2000);
+          return;
+        }
+        if (data.status === 'error') {
+          setJobState('Erro', 'error', data.error || 'Falha desconhecida no S20 FE.');
+          if (btnDownload) btnDownload.disabled = false;
+          showToast('Erro ao baixar no S20 FE: ' + (data.error || 'erro'), 'error');
+          return;
+        }
+        if (data.status === 'done' && data.result) {
+          const r = data.result;
+          const fileHref = r.proxy_download_url || r.download_url || '#';
+          setJobState('Concluído', 'done', 'Arquivo pronto para download!');
+          if (jobResult) jobResult.style.display = 'flex';
+          if (resultTitle) resultTitle.textContent = r.title || r.filename || 'Download concluído';
+          if (resultMeta) resultMeta.textContent = `${audioOnly ? 'Áudio MP3' : 'Vídeo MP4'} • ${r.size_mb ?? '?'} MB • Duração: ${formatDuration(r.duration)}`;
+          if (btnDownloadFile) {
+            btnDownloadFile.href = fileHref;
+            btnDownloadFile.download = r.filename || '';
+          }
+          if (btnCopyLink) {
+            if (r.download_url && r.download_url.startsWith('http')) {
+              btnCopyLink.style.display = 'inline-flex';
+              btnCopyLink.onclick = async () => {
+                try {
+                  await navigator.clipboard.writeText(r.download_url);
+                  showToast('Link copiado!', 'success');
+                } catch (e) {}
+              };
+            } else {
+              btnCopyLink.style.display = 'none';
+            }
+          }
+
+          sessionHistory.unshift({
+            title: r.title,
+            filename: r.filename,
+            size_mb: r.size_mb,
+            duration: r.duration,
+            audioOnly,
+            href: fileHref
+          });
+          if (sessionHistory.length > 10) sessionHistory.pop();
+          renderHistory();
+
+          if (btnDownload) btnDownload.disabled = false;
+          showToast('Download concluído no S20 FE!', 'success');
+        }
+      } catch (err) {
+        setJobState('Erro', 'error', `Falha ao acompanhar download: ${err.message}`);
+        if (btnDownload) btnDownload.disabled = false;
+      }
+    }
+
+    async function startYoutubeDownload() {
+      const videoUrl = videoUrlInput ? videoUrlInput.value.trim() : '';
+      const serverUrl = (serverUrlInput ? serverUrlInput.value.trim() : '') || currentServerUrl;
+      if (!serverUrl) {
+        if (configRow) configRow.style.display = 'flex';
+        showToast('Configure a URL do servidor S20 FE primeiro.', 'error');
+        return;
+      }
+      if (!videoUrl) {
+        showToast('Cole o link do vídeo do YouTube.', 'error');
+        return;
+      }
+
+      const selectedFormat = document.querySelector('input[name="yt-format"]:checked');
+      const audioOnly = selectedFormat ? selectedFormat.value === 'audio' : false;
+
+      if (btnDownload) btnDownload.disabled = true;
+      if (jobResult) jobResult.style.display = 'none';
+      setJobState('Enviando', '', 'Enviando link para o S20 FE...');
+
+      try {
+        const endpoint = isNoBackendEnvironment
+          ? `${serverUrl.replace(/\/+$/, '')}/jobs/youtube`
+          : '/api/youtube/download';
+        const payload = isNoBackendEnvironment
+          ? { url: videoUrl, audio_only: audioOnly }
+          : { url: videoUrl, audioOnly, serverUrl };
+
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.job_id) {
+          throw new Error(data.error || `HTTP ${resp.status}`);
+        }
+        pollJob(data.job_id, data.serverUrl || serverUrl, audioOnly);
+      } catch (err) {
+        setJobState('Erro', 'error', err.message);
+        if (btnDownload) btnDownload.disabled = false;
+        showToast('Erro: ' + err.message, 'error');
+      }
+    }
+
+    if (btnToggleConfig && configRow) {
+      btnToggleConfig.addEventListener('click', () => {
+        configRow.style.display = configRow.style.display === 'none' ? 'flex' : 'none';
+      });
+    }
+    if (btnSaveServer) btnSaveServer.addEventListener('click', saveServerUrl);
+    if (btnTestConnTop) btnTestConnTop.addEventListener('click', () => checkS20FeHealth(false));
+    if (btnDownload) btnDownload.addEventListener('click', startYoutubeDownload);
+
+    if (btnPaste && videoUrlInput) {
+      btnPaste.addEventListener('click', async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text) videoUrlInput.value = text.trim();
+        } catch (e) {
+          showToast('Permita acesso à área de transferência ou cole manualmente.', 'info');
+        }
+      });
+    }
+
+    [optVideo, optAudio].forEach(opt => {
+      if (!opt) return;
+      opt.addEventListener('click', () => {
+        const radio = opt.querySelector('input[type="radio"]');
+        if (radio) radio.checked = true;
+        if (optVideo) optVideo.classList.toggle('active', opt === optVideo);
+        if (optAudio) optAudio.classList.toggle('active', opt === optAudio);
+      });
+    });
+
+    navModuleBtns.forEach(btn => {
+      if (btn.dataset.module === 'youtube-dl') {
+        btn.addEventListener('click', () => {
+          if (currentServerUrl) checkS20FeHealth(true);
+        });
+      }
+    });
+
+    loadServerConfig().then(() => {
+      if (currentServerUrl) checkS20FeHealth(true);
+    });
+  }
+
+  initYoutubeDownloaderModule();
 
 });

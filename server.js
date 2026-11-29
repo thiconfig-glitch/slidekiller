@@ -66,7 +66,7 @@ function cleanupOldDownloads() {
     const maxAgeMs = 24 * 60 * 60 * 1000;
     const files = fs.readdirSync(downloadsDir);
     for (const f of files) {
-      if (f === '.gitkeep' || f === 'active_tasks.json' || f === 'system_errors.log') continue;
+      if (f === '.gitkeep' || f === 'active_tasks.json' || f === 'system_errors.log' || f === 's20fe_config.json') continue;
       const full = path.join(downloadsDir, f);
       try {
         const stat = fs.statSync(full);
@@ -396,6 +396,145 @@ app.post('/api/slides/upload-bg', upload.single('bgImage'), (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ==========================================
+// MÓDULO YOUTUBE DOWNLOADER (SERVIDOR S20 FE)
+// ==========================================
+const { Readable } = require('stream');
+const s20feConfigPath = path.join(downloadsDir, 's20fe_config.json');
+
+function normalizeS20FeUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\/[^/\s]+/i.test(trimmed)) return null;
+  return trimmed;
+}
+
+function readSavedS20FeUrl() {
+  try {
+    if (fs.existsSync(s20feConfigPath)) {
+      const parsed = JSON.parse(fs.readFileSync(s20feConfigPath, 'utf8'));
+      return normalizeS20FeUrl(parsed.serverUrl);
+    }
+  } catch (e) {}
+  return null;
+}
+
+function resolveS20FeUrl(overrideUrl) {
+  return normalizeS20FeUrl(overrideUrl) || readSavedS20FeUrl() || normalizeS20FeUrl(process.env.S20FE_API_URL);
+}
+
+app.get('/api/youtube/config', (req, res) => {
+  res.json({ serverUrl: resolveS20FeUrl() || '' });
+});
+
+app.post('/api/youtube/config', (req, res) => {
+  try {
+    const raw = req.body && typeof req.body.serverUrl === 'string' ? req.body.serverUrl.trim() : '';
+    if (raw && !normalizeS20FeUrl(raw)) {
+      return res.status(400).json({ error: 'URL inválida. Use http://IP:5050 ou https://seu-tunel.trycloudflare.com' });
+    }
+    const normalized = raw ? normalizeS20FeUrl(raw) : '';
+    fs.writeFileSync(s20feConfigPath, JSON.stringify({ serverUrl: normalized, updatedAt: new Date().toISOString() }, null, 2), 'utf8');
+    res.json({ status: 'ok', serverUrl: normalized });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/youtube/health', async (req, res) => {
+  const base = resolveS20FeUrl(req.query.serverUrl);
+  if (!base) {
+    return res.status(400).json({ ok: false, error: 'URL do servidor S20 FE não configurada.' });
+  }
+  try {
+    const upstream = await fetch(`${base}/health`, { signal: AbortSignal.timeout(5000) });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ ok: false, serverUrl: base, error: data.error || `HTTP ${upstream.status}` });
+    }
+    res.json({ ...data, ok: true, serverUrl: base });
+  } catch (err) {
+    res.status(502).json({ ok: false, serverUrl: base, error: `Não foi possível conectar ao S20 FE (${err.message})` });
+  }
+});
+
+app.post('/api/youtube/download', async (req, res) => {
+  const { url, audioOnly, serverUrl } = req.body || {};
+  const base = resolveS20FeUrl(serverUrl);
+  if (!base) {
+    return res.status(400).json({ error: 'Configure a URL do servidor S20 FE antes de baixar.' });
+  }
+  if (!url || typeof url !== 'string' || !url.trim()) {
+    return res.status(400).json({ error: 'Informe o link do vídeo do YouTube.' });
+  }
+  try {
+    const upstream = await fetch(`${base}/jobs/youtube`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: url.trim(), audio_only: Boolean(audioOnly) }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: data.error || `Erro no S20 FE (HTTP ${upstream.status})` });
+    }
+    res.status(upstream.status).json({ ...data, serverUrl: base });
+  } catch (err) {
+    res.status(502).json({ error: `Falha ao enviar pedido para o S20 FE: ${err.message}` });
+  }
+});
+
+app.get('/api/youtube/jobs/:jobId', async (req, res) => {
+  const base = resolveS20FeUrl(req.query.serverUrl);
+  if (!base) {
+    return res.status(400).json({ error: 'URL do servidor S20 FE não configurada.' });
+  }
+  try {
+    const upstream = await fetch(`${base}/jobs/${encodeURIComponent(req.params.jobId)}`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: data.error || `HTTP ${upstream.status}` });
+    }
+    if (data.status === 'done' && data.result && data.result.filename) {
+      data.result.proxy_download_url = `/api/youtube/file/${encodeURIComponent(data.result.filename)}?serverUrl=${encodeURIComponent(base)}`;
+    }
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: `Erro ao consultar status no S20 FE: ${err.message}` });
+  }
+});
+
+app.get('/api/youtube/file/:filename', async (req, res) => {
+  const base = resolveS20FeUrl(req.query.serverUrl);
+  if (!base) {
+    return res.status(400).json({ error: 'URL do servidor S20 FE não configurada.' });
+  }
+  const safeName = path.basename(String(req.params.filename || ''));
+  if (!safeName) {
+    return res.status(400).json({ error: 'Nome de arquivo inválido.' });
+  }
+  try {
+    const upstream = await fetch(`${base}/files/downloads/${encodeURIComponent(safeName)}`, {
+      signal: AbortSignal.timeout(300000)
+    });
+    if (!upstream.ok || !upstream.body) {
+      return res.status(upstream.status || 502).json({ error: `Arquivo não encontrado no S20 FE (HTTP ${upstream.status})` });
+    }
+    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+    const contentLength = upstream.headers.get('content-length');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName.replace(/"/g, '')}"`);
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    Readable.fromWeb(upstream.body).pipe(res);
+  } catch (err) {
+    if (!res.headersSent) {
+      res.status(502).json({ error: `Falha ao transferir arquivo do S20 FE: ${err.message}` });
+    }
   }
 });
 
