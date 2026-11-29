@@ -9012,6 +9012,25 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
       }
     }
 
+    async function discoverTunnelFromManifest() {
+      try {
+        const resp = await fetch(`./s20fe_tunnel.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!resp.ok) return '';
+        const cfg = await resp.json();
+        if (cfg.gist_raw_url) {
+          try {
+            const gistResp = await fetch(`${cfg.gist_raw_url}?t=${Date.now()}`, { cache: 'no-store' });
+            if (gistResp.ok) {
+              const gistData = await gistResp.json();
+              if (gistData.tunnel_url) return String(gistData.tunnel_url).trim().replace(/\/+$/, '');
+            }
+          } catch (e) {}
+        }
+        if (cfg.tunnel_url) return String(cfg.tunnel_url).trim().replace(/\/+$/, '');
+      } catch (e) {}
+      return '';
+    }
+
     async function loadServerConfig() {
       if (!isNoBackendEnvironment) {
         try {
@@ -9026,13 +9045,30 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
           }
         } catch (e) {}
       }
+      if (!currentServerUrl) {
+        const discovered = await discoverTunnelFromManifest();
+        if (discovered) {
+          currentServerUrl = discovered;
+          localStorage.setItem(STORAGE_KEY, currentServerUrl);
+          if (serverUrlInput) serverUrlInput.value = currentServerUrl;
+        }
+      }
       if (!currentServerUrl && configRow) {
         configRow.style.display = 'flex';
       }
     }
 
-    async function checkS20FeHealth(silent = false) {
-      const urlToTest = (serverUrlInput ? serverUrlInput.value.trim() : '') || currentServerUrl;
+    async function checkS20FeHealth(silent = false, allowRediscover = true) {
+      let urlToTest = (serverUrlInput ? serverUrlInput.value.trim() : '') || currentServerUrl;
+      if (!urlToTest) {
+        const discovered = await discoverTunnelFromManifest();
+        if (discovered) {
+          currentServerUrl = discovered;
+          localStorage.setItem(STORAGE_KEY, currentServerUrl);
+          if (serverUrlInput) serverUrlInput.value = currentServerUrl;
+          urlToTest = discovered;
+        }
+      }
       if (!urlToTest) {
         setServerStatus('offline', 'Configure a URL do S20 FE (ex: http://192.168.0.105:5050)');
         if (configRow) configRow.style.display = 'flex';
@@ -9060,6 +9096,15 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
         if (!silent) showToast('S20 FE conectado com sucesso!', 'success');
         return true;
       } catch (err) {
+        if (allowRediscover) {
+          const freshUrl = await discoverTunnelFromManifest();
+          if (freshUrl && freshUrl !== urlToTest.replace(/\/+$/, '')) {
+            currentServerUrl = freshUrl;
+            localStorage.setItem(STORAGE_KEY, currentServerUrl);
+            if (serverUrlInput) serverUrlInput.value = currentServerUrl;
+            return checkS20FeHealth(silent, false);
+          }
+        }
         setServerStatus('offline', `S20 FE Offline: ${err.message}`);
         if (!silent) showToast(`Falha ao conectar no S20 FE: ${err.message}`, 'error');
         return false;
