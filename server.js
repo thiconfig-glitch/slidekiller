@@ -487,39 +487,39 @@ app.post('/api/youtube/download', async (req, res) => {
   }
 });
 
-app.get('/api/youtube/jobs/:jobId', async (req, res) => {
-  const base = resolveS20FeUrl(req.query.serverUrl);
+async function proxyS20FeJsonPost(req, res, targetPath, payload, timeoutMs = 15000) {
+  const base = resolveS20FeUrl(req.body && req.body.serverUrl);
   if (!base) {
     return res.status(400).json({ error: 'URL do servidor S20 FE não configurada.' });
   }
   try {
-    const upstream = await fetch(`${base}/jobs/${encodeURIComponent(req.params.jobId)}`, {
-      signal: AbortSignal.timeout(8000)
+    const upstream = await fetch(`${base}${targetPath}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const data = await upstream.json().catch(() => ({}));
     if (!upstream.ok) {
-      return res.status(upstream.status).json({ error: data.error || `HTTP ${upstream.status}` });
+      return res.status(upstream.status).json({ error: data.error || `Erro no S20 FE (HTTP ${upstream.status})` });
     }
-    if (data.status === 'done' && data.result && data.result.filename) {
-      data.result.proxy_download_url = `/api/youtube/file/${encodeURIComponent(data.result.filename)}?serverUrl=${encodeURIComponent(base)}`;
-    }
-    res.json(data);
+    res.status(upstream.status).json({ ...data, serverUrl: base });
   } catch (err) {
-    res.status(502).json({ error: `Erro ao consultar status no S20 FE: ${err.message}` });
+    res.status(502).json({ error: `Falha ao comunicar com o S20 FE: ${err.message}` });
   }
-});
+}
 
-app.get('/api/youtube/file/:filename', async (req, res) => {
+async function streamS20FeFile(req, res, kind, rawFilename) {
   const base = resolveS20FeUrl(req.query.serverUrl);
   if (!base) {
     return res.status(400).json({ error: 'URL do servidor S20 FE não configurada.' });
   }
-  const safeName = path.basename(String(req.params.filename || ''));
+  const safeName = path.basename(String(rawFilename || ''));
   if (!safeName) {
     return res.status(400).json({ error: 'Nome de arquivo inválido.' });
   }
   try {
-    const upstream = await fetch(`${base}/files/downloads/${encodeURIComponent(safeName)}`, {
+    const upstream = await fetch(`${base}/files/${kind}/${encodeURIComponent(safeName)}`, {
       signal: AbortSignal.timeout(300000)
     });
     if (!upstream.ok || !upstream.body) {
@@ -536,6 +536,97 @@ app.get('/api/youtube/file/:filename', async (req, res) => {
       res.status(502).json({ error: `Falha ao transferir arquivo do S20 FE: ${err.message}` });
     }
   }
+}
+
+const videoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 500 * 1024 * 1024 }
+});
+
+app.post('/api/youtube/upload', videoUpload.single('file'), async (req, res) => {
+  const base = resolveS20FeUrl(req.body && req.body.serverUrl);
+  if (!base) {
+    return res.status(400).json({ error: 'URL do servidor S20 FE não configurada.' });
+  }
+  if (!req.file) {
+    return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+  }
+  try {
+    const form = new FormData();
+    const blob = new Blob([req.file.buffer], { type: req.file.mimetype || 'application/octet-stream' });
+    form.append('file', blob, req.file.originalname || 'video.mp4');
+    const upstream = await fetch(`${base}/upload`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(300000)
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: data.error || `HTTP ${upstream.status}` });
+    }
+    res.json({ ...data, serverUrl: base });
+  } catch (err) {
+    res.status(502).json({ error: `Falha ao enviar arquivo para o S20 FE: ${err.message}` });
+  }
+});
+
+app.post('/api/youtube/plan', (req, res) => {
+  const { video_path, prompt, aspect_mode, burn_subtitles } = req.body || {};
+  proxyS20FeJsonPost(req, res, '/jobs/plan', {
+    video_path,
+    prompt,
+    aspect_mode: aspect_mode || 'original',
+    burn_subtitles: Boolean(burn_subtitles)
+  });
+});
+
+app.post('/api/youtube/render', (req, res) => {
+  const { plan_job_id, aspect_mode } = req.body || {};
+  proxyS20FeJsonPost(req, res, '/jobs/render', {
+    plan_job_id,
+    aspect_mode
+  });
+});
+
+app.post('/api/youtube/transcribe', (req, res) => {
+  const { media_path } = req.body || {};
+  proxyS20FeJsonPost(req, res, '/jobs/transcribe', { media_path });
+});
+
+app.get('/api/youtube/jobs/:jobId', async (req, res) => {
+  const base = resolveS20FeUrl(req.query.serverUrl);
+  if (!base) {
+    return res.status(400).json({ error: 'URL do servidor S20 FE não configurada.' });
+  }
+  try {
+    const upstream = await fetch(`${base}/jobs/${encodeURIComponent(req.params.jobId)}`, {
+      signal: AbortSignal.timeout(8000)
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: data.error || `HTTP ${upstream.status}` });
+    }
+    if (data.status === 'done' && data.result) {
+      if (data.type === 'youtube' && data.result.filename) {
+        data.result.proxy_download_url = `/api/youtube/file/${encodeURIComponent(data.result.filename)}?serverUrl=${encodeURIComponent(base)}`;
+      } else if (data.type === 'render' && data.result.filename) {
+        data.result.proxy_download_url = `/api/youtube/render-file/${encodeURIComponent(data.result.filename)}?serverUrl=${encodeURIComponent(base)}`;
+      } else if (data.type === 'transcribe' && data.result.txt_filename) {
+        data.result.proxy_txt_url = `/api/youtube/render-file/${encodeURIComponent(data.result.txt_filename)}?serverUrl=${encodeURIComponent(base)}`;
+      }
+    }
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: `Erro ao consultar status no S20 FE: ${err.message}` });
+  }
+});
+
+app.get('/api/youtube/file/:filename', (req, res) => {
+  streamS20FeFile(req, res, 'downloads', req.params.filename);
+});
+
+app.get('/api/youtube/render-file/:filename', (req, res) => {
+  streamS20FeFile(req, res, 'renders', req.params.filename);
 });
 
 // ==========================================

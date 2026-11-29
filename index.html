@@ -1061,6 +1061,95 @@ texto exemplo ii eii
             <div class="yt-history-list" id="yt-history-list"></div>
           </div>
         </div>
+
+        <!-- Card 2: Editor com IA & Transcrição no S20 FE -->
+        <div class="card hero-card yt-editor-card">
+          <div class="module-header-badge">
+            <span class="badge-dot" style="background-color: #a855f7; box-shadow: 0 0 8px #a855f7;"></span>
+            <span>EDITOR COM IA &amp; TRANSCRIÇÃO • S20 FE</span>
+          </div>
+
+          <h2>Editar Vídeo ou Transcrever</h2>
+          <p class="subtitle">Use o último vídeo baixado do YouTube ou envie um arquivo do seu aparelho para cortar com Gemini + FFmpeg ou transcrever.</p>
+
+          <!-- Mídia ativa no S20 FE -->
+          <div class="yt-media-bar">
+            <div class="yt-media-info">
+              <span class="yt-label">Arquivo ativo no S20 FE:</span>
+              <strong id="yt-active-media-label">Nenhum arquivo selecionado ainda</strong>
+            </div>
+            <div>
+              <input type="file" id="yt-upload-input" accept="video/*,audio/*" style="display: none;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-upload-media">📤 Enviar Vídeo/Áudio</button>
+            </div>
+          </div>
+
+          <!-- Opções de Edição -->
+          <div class="yt-form-box">
+            <label for="yt-edit-prompt" class="yt-label">Comando de edição (igual no Telegram)</label>
+            <textarea id="yt-edit-prompt" class="yt-input yt-textarea" rows="2" placeholder="Ex: Reduza pausas e repetições mantendo o raciocínio e partes impactantes."></textarea>
+
+            <div class="yt-edit-options-row">
+              <div class="yt-aspect-group">
+                <label class="yt-format-option active" id="yt-aspect-original">
+                  <input type="radio" name="yt-aspect" value="original" checked>
+                  <span>🖼️ <strong>Original</strong></span>
+                </label>
+                <label class="yt-format-option" id="yt-aspect-vertical">
+                  <input type="radio" name="yt-aspect" value="vertical_9x16">
+                  <span>📱 <strong>9:16 Vertical</strong></span>
+                </label>
+              </div>
+              <label class="yt-checkbox-label">
+                <input type="checkbox" id="yt-burn-subtitles">
+                <span>💬 Queimar legendas no vídeo</span>
+              </label>
+            </div>
+
+            <div class="yt-editor-actions">
+              <button type="button" class="btn btn-action" id="btn-yt-plan">🧠 Criar Plano de Cortes</button>
+              <button type="button" class="btn btn-secondary" id="btn-yt-transcribe">📝 Transcrever Áudio/Vídeo</button>
+            </div>
+          </div>
+
+          <!-- Status do Job do Editor/Transcrição -->
+          <div class="yt-job-card" id="yt-editor-job-card" style="display: none;">
+            <div class="yt-job-status-row">
+              <span class="yt-job-badge" id="yt-editor-job-badge">Processando</span>
+              <span class="yt-job-msg" id="yt-editor-job-msg">Enviando para o S20 FE...</span>
+            </div>
+
+            <!-- Plano de Cortes -->
+            <div class="yt-plan-box" id="yt-plan-box" style="display: none;">
+              <div class="yt-plan-summary" id="yt-plan-summary"></div>
+              <div class="yt-plan-lists" id="yt-plan-lists"></div>
+              <div class="yt-result-actions" style="margin-top: 12px;">
+                <button type="button" class="btn btn-primary" id="btn-yt-approve-render">✅ Aprovar e Renderizar</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-cancel-plan">Cancelar</button>
+              </div>
+            </div>
+
+            <!-- Resultado do Render -->
+            <div class="yt-job-result" id="yt-render-result" style="display: none;">
+              <div class="yt-result-info">
+                <strong id="yt-render-title">Vídeo editado pronto</strong>
+                <small id="yt-render-meta"></small>
+              </div>
+              <div class="yt-result-actions">
+                <a href="#" class="btn btn-primary" id="btn-yt-download-render" download>📥 Baixar Vídeo Editado</a>
+              </div>
+            </div>
+
+            <!-- Resultado da Transcrição -->
+            <div class="yt-transcript-box" id="yt-transcript-box" style="display: none;">
+              <textarea id="yt-transcript-text" class="yt-input yt-textarea" rows="7" readonly></textarea>
+              <div class="yt-result-actions" style="margin-top: 10px;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-copy-transcript">📋 Copiar Transcrição</button>
+                <a href="#" class="btn btn-primary btn-sm" id="btn-yt-download-transcript" download>📥 Baixar .txt</a>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
     </div>
 

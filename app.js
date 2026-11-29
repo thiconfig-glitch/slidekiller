@@ -9190,6 +9190,10 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
             }
           }
 
+          if (r.path) {
+            setActiveMedia(r.path, `${r.title || r.filename} (${r.size_mb ?? '?'} MB)`);
+          }
+
           sessionHistory.unshift({
             title: r.title,
             filename: r.filename,
@@ -9296,6 +9300,339 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
     loadServerConfig().then(() => {
       if (currentServerUrl) checkS20FeHealth(true);
     });
+
+    // ==========================================
+    // EDITOR COM IA & TRANSCRIÇÃO (S20 FE)
+    // ==========================================
+    const activeMediaLabel = document.getElementById('yt-active-media-label');
+    const uploadInput = document.getElementById('yt-upload-input');
+    const btnUploadMedia = document.getElementById('btn-yt-upload-media');
+    const editPromptInput = document.getElementById('yt-edit-prompt');
+    const optAspectOriginal = document.getElementById('yt-aspect-original');
+    const optAspectVertical = document.getElementById('yt-aspect-vertical');
+    const chkBurnSubtitles = document.getElementById('yt-burn-subtitles');
+    const btnPlan = document.getElementById('btn-yt-plan');
+    const btnTranscribe = document.getElementById('btn-yt-transcribe');
+
+    const editorJobCard = document.getElementById('yt-editor-job-card');
+    const editorJobBadge = document.getElementById('yt-editor-job-badge');
+    const editorJobMsg = document.getElementById('yt-editor-job-msg');
+
+    const planBox = document.getElementById('yt-plan-box');
+    const planSummary = document.getElementById('yt-plan-summary');
+    const planLists = document.getElementById('yt-plan-lists');
+    const btnApproveRender = document.getElementById('btn-yt-approve-render');
+    const btnCancelPlan = document.getElementById('btn-yt-cancel-plan');
+
+    const renderResult = document.getElementById('yt-render-result');
+    const renderTitle = document.getElementById('yt-render-title');
+    const renderMeta = document.getElementById('yt-render-meta');
+    const btnDownloadRender = document.getElementById('btn-yt-download-render');
+
+    const transcriptBox = document.getElementById('yt-transcript-box');
+    const transcriptText = document.getElementById('yt-transcript-text');
+    const btnCopyTranscript = document.getElementById('btn-yt-copy-transcript');
+    const btnDownloadTranscript = document.getElementById('btn-yt-download-transcript');
+
+    let activeMediaPath = '';
+    let activePlanJobId = '';
+    let editorPollTimer = null;
+
+    function setActiveMedia(mediaPath, label) {
+      activeMediaPath = mediaPath || '';
+      if (activeMediaLabel) {
+        activeMediaLabel.textContent = label || activeMediaPath || 'Nenhum arquivo selecionado ainda';
+      }
+    }
+
+    function setEditorJobState(badgeText, badgeClass, msgText) {
+      if (editorJobCard) editorJobCard.style.display = 'block';
+      if (editorJobBadge) {
+        editorJobBadge.textContent = badgeText;
+        editorJobBadge.className = 'yt-job-badge' + (badgeClass ? ` ${badgeClass}` : '');
+      }
+      if (editorJobMsg) editorJobMsg.textContent = msgText;
+    }
+
+    function resetEditorPanels() {
+      if (planBox) planBox.style.display = 'none';
+      if (renderResult) renderResult.style.display = 'none';
+      if (transcriptBox) transcriptBox.style.display = 'none';
+    }
+
+    function setEditorButtonsDisabled(disabled) {
+      if (btnPlan) btnPlan.disabled = disabled;
+      if (btnTranscribe) btnTranscribe.disabled = disabled;
+      if (btnApproveRender) btnApproveRender.disabled = disabled;
+    }
+
+    function getActiveServerUrl() {
+      return ((serverUrlInput ? serverUrlInput.value.trim() : '') || currentServerUrl).replace(/\/+$/, '');
+    }
+
+    async function pollEditorJob(jobId, serverUrl, kind) {
+      if (editorPollTimer) clearTimeout(editorPollTimer);
+      try {
+        const endpoint = isNoBackendEnvironment
+          ? `${serverUrl}/jobs/${encodeURIComponent(jobId)}`
+          : `/api/youtube/jobs/${encodeURIComponent(jobId)}?serverUrl=${encodeURIComponent(serverUrl)}`;
+        const resp = await fetch(endpoint);
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+
+        if (data.status === 'queued' || data.status === 'running') {
+          const msgMap = {
+            plan: 'Analisando vídeo com Gemini no S20 FE...',
+            render: 'Renderizando cortes no FFmpeg do S20 FE...',
+            transcribe: 'Transcrevendo áudio/vídeo com Gemini...'
+          };
+          setEditorJobState(data.status === 'queued' ? 'Na fila' : 'Processando', '', msgMap[kind] || 'Processando no S20 FE...');
+          editorPollTimer = setTimeout(() => pollEditorJob(jobId, serverUrl, kind), 2500);
+          return;
+        }
+
+        if (data.status === 'error') {
+          setEditorJobState('Erro', 'error', data.error || 'Erro no S20 FE.');
+          setEditorButtonsDisabled(false);
+          showToast('Erro no S20 FE: ' + (data.error || 'erro'), 'error');
+          return;
+        }
+
+        if (data.status === 'done' && data.result) {
+          setEditorButtonsDisabled(false);
+          const r = data.result;
+
+          if (kind === 'plan') {
+            activePlanJobId = jobId;
+            const plan = r.plan || {};
+            setEditorJobState('Plano Pronto', 'done', 'Revise o plano de cortes e clique em Aprovar e Renderizar.');
+            if (planSummary) {
+              planSummary.textContent = `Original: ${formatDuration(r.original_duration)} → Estimado: ${formatDuration(plan.estimated_duration_sec)} • ${plan.summary || ''}`;
+            }
+            if (planLists) {
+              planLists.innerHTML = '';
+              const removed = Array.isArray(plan.removed_sections) ? plan.removed_sections.slice(0, 8) : [];
+              if (removed.length > 0) {
+                const title = document.createElement('strong');
+                title.textContent = 'O que será removido:';
+                planLists.appendChild(title);
+                removed.forEach(c => {
+                  const p = document.createElement('div');
+                  p.textContent = `• ${formatDuration(c.start)}–${formatDuration(c.end)}: ${c.reason || ''}`;
+                  planLists.appendChild(p);
+                });
+              }
+              const highlights = Array.isArray(plan.preserved_highlights) ? plan.preserved_highlights.slice(0, 5) : [];
+              if (highlights.length > 0) {
+                const title = document.createElement('strong');
+                title.textContent = 'Partes impactantes preservadas:';
+                title.style.marginTop = '6px';
+                planLists.appendChild(title);
+                highlights.forEach(h => {
+                  const p = document.createElement('div');
+                  p.textContent = `• ${h}`;
+                  planLists.appendChild(p);
+                });
+              }
+            }
+            if (planBox) planBox.style.display = 'block';
+            showToast('Plano de cortes pronto!', 'success');
+          } else if (kind === 'render') {
+            const directUrl = r.filename ? `${serverUrl}/files/renders/${encodeURIComponent(r.filename)}` : r.download_url;
+            const fileHref = r.proxy_download_url || directUrl || '#';
+            setEditorJobState('Renderizado', 'done', 'Vídeo editado pronto para baixar!');
+            if (planBox) planBox.style.display = 'none';
+            if (renderResult) renderResult.style.display = 'flex';
+            if (renderTitle) renderTitle.textContent = r.filename || 'Vídeo editado';
+            if (renderMeta) renderMeta.textContent = `${r.aspect_mode === 'vertical_9x16' ? '9:16 Vertical' : 'Original'} • ${r.size_mb ?? '?'} MB • Duração: ${formatDuration(r.duration)}`;
+            if (btnDownloadRender) {
+              btnDownloadRender.href = fileHref;
+              btnDownloadRender.download = r.filename || '';
+            }
+            showToast('Vídeo editado pronto!', 'success');
+          } else if (kind === 'transcribe') {
+            const directTxtUrl = r.txt_filename ? `${serverUrl}/files/renders/${encodeURIComponent(r.txt_filename)}` : '#';
+            const txtHref = r.proxy_txt_url || directTxtUrl;
+            setEditorJobState('Transcrito', 'done', 'Transcrição concluída!');
+            if (transcriptText) transcriptText.value = r.transcript || '';
+            if (btnDownloadTranscript) {
+              btnDownloadTranscript.href = txtHref;
+              btnDownloadTranscript.download = r.txt_filename || 'transcricao.txt';
+            }
+            if (transcriptBox) transcriptBox.style.display = 'block';
+            showToast('Transcrição concluída!', 'success');
+          }
+        }
+      } catch (err) {
+        setEditorJobState('Erro', 'error', err.message);
+        setEditorButtonsDisabled(false);
+      }
+    }
+
+    async function handleMediaUpload(file) {
+      const serverUrl = getActiveServerUrl();
+      if (!serverUrl) {
+        if (configRow) configRow.style.display = 'flex';
+        showToast('Configure a URL do S20 FE primeiro.', 'error');
+        return;
+      }
+      resetEditorPanels();
+      setEditorButtonsDisabled(true);
+      setEditorJobState('Enviando', '', `Enviando "${file.name}" para o S20 FE...`);
+      try {
+        const form = new FormData();
+        form.append('file', file);
+        if (!isNoBackendEnvironment) form.append('serverUrl', serverUrl);
+        const endpoint = isNoBackendEnvironment ? `${serverUrl}/upload` : '/api/youtube/upload';
+        const resp = await fetch(endpoint, { method: 'POST', body: form });
+        const data = await resp.json();
+        if (!resp.ok || !data.path) throw new Error(data.error || `HTTP ${resp.status}`);
+        setActiveMedia(data.path, `${data.filename} (${data.size_mb ?? '?'} MB)`);
+        setEditorJobState('Pronto', 'done', 'Arquivo enviado para o S20 FE! Escolha Editar ou Transcrever.');
+        showToast('Arquivo enviado ao S20 FE!', 'success');
+      } catch (err) {
+        setEditorJobState('Erro', 'error', err.message);
+        showToast('Erro no envio: ' + err.message, 'error');
+      } finally {
+        setEditorButtonsDisabled(false);
+      }
+    }
+
+    async function startPlanFlow() {
+      const serverUrl = getActiveServerUrl();
+      if (!serverUrl) {
+        showToast('Configure a URL do S20 FE primeiro.', 'error');
+        return;
+      }
+      if (!activeMediaPath) {
+        showToast('Baixe um vídeo do YouTube ou envie um arquivo primeiro.', 'error');
+        return;
+      }
+      const prompt = (editPromptInput ? editPromptInput.value.trim() : '') || 'Reduza pausas e repetições mantendo o raciocínio e partes impactantes.';
+      const aspectRadio = document.querySelector('input[name="yt-aspect"]:checked');
+      const aspectMode = aspectRadio ? aspectRadio.value : 'original';
+      const burnSubtitles = Boolean(chkBurnSubtitles && chkBurnSubtitles.checked);
+
+      resetEditorPanels();
+      setEditorButtonsDisabled(true);
+      setEditorJobState('Enviando', '', 'Iniciando análise com Gemini no S20 FE...');
+
+      try {
+        const endpoint = isNoBackendEnvironment ? `${serverUrl}/jobs/plan` : '/api/youtube/plan';
+        const payload = {
+          video_path: activeMediaPath,
+          prompt,
+          aspect_mode: aspectMode,
+          burn_subtitles: burnSubtitles
+        };
+        if (!isNoBackendEnvironment) payload.serverUrl = serverUrl;
+
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.job_id) throw new Error(data.error || `HTTP ${resp.status}`);
+        pollEditorJob(data.job_id, data.serverUrl || serverUrl, 'plan');
+      } catch (err) {
+        setEditorJobState('Erro', 'error', err.message);
+        setEditorButtonsDisabled(false);
+      }
+    }
+
+    async function startRenderFlow() {
+      const serverUrl = getActiveServerUrl();
+      if (!serverUrl || !activePlanJobId) return;
+      setEditorButtonsDisabled(true);
+      setEditorJobState('Enviando', '', 'Iniciando renderização FFmpeg no S20 FE...');
+      try {
+        const endpoint = isNoBackendEnvironment ? `${serverUrl}/jobs/render` : '/api/youtube/render';
+        const payload = { plan_job_id: activePlanJobId };
+        if (!isNoBackendEnvironment) payload.serverUrl = serverUrl;
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.job_id) throw new Error(data.error || `HTTP ${resp.status}`);
+        pollEditorJob(data.job_id, data.serverUrl || serverUrl, 'render');
+      } catch (err) {
+        setEditorJobState('Erro', 'error', err.message);
+        setEditorButtonsDisabled(false);
+      }
+    }
+
+    async function startTranscribeFlow() {
+      const serverUrl = getActiveServerUrl();
+      if (!serverUrl) {
+        showToast('Configure a URL do S20 FE primeiro.', 'error');
+        return;
+      }
+      if (!activeMediaPath) {
+        showToast('Baixe um vídeo/áudio ou envie um arquivo primeiro.', 'error');
+        return;
+      }
+      resetEditorPanels();
+      setEditorButtonsDisabled(true);
+      setEditorJobState('Enviando', '', 'Iniciando transcrição no S20 FE...');
+      try {
+        const endpoint = isNoBackendEnvironment ? `${serverUrl}/jobs/transcribe` : '/api/youtube/transcribe';
+        const payload = { media_path: activeMediaPath };
+        if (!isNoBackendEnvironment) payload.serverUrl = serverUrl;
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.job_id) throw new Error(data.error || `HTTP ${resp.status}`);
+        pollEditorJob(data.job_id, data.serverUrl || serverUrl, 'transcribe');
+      } catch (err) {
+        setEditorJobState('Erro', 'error', err.message);
+        setEditorButtonsDisabled(false);
+      }
+    }
+
+    if (btnUploadMedia && uploadInput) {
+      btnUploadMedia.addEventListener('click', () => uploadInput.click());
+      uploadInput.addEventListener('change', () => {
+        if (uploadInput.files && uploadInput.files[0]) {
+          handleMediaUpload(uploadInput.files[0]);
+          uploadInput.value = '';
+        }
+      });
+    }
+
+    [optAspectOriginal, optAspectVertical].forEach(opt => {
+      if (!opt) return;
+      opt.addEventListener('click', () => {
+        const radio = opt.querySelector('input[type="radio"]');
+        if (radio) radio.checked = true;
+        if (optAspectOriginal) optAspectOriginal.classList.toggle('active', opt === optAspectOriginal);
+        if (optAspectVertical) optAspectVertical.classList.toggle('active', opt === optAspectVertical);
+      });
+    });
+
+    if (btnPlan) btnPlan.addEventListener('click', startPlanFlow);
+    if (btnApproveRender) btnApproveRender.addEventListener('click', startRenderFlow);
+    if (btnCancelPlan) {
+      btnCancelPlan.addEventListener('click', () => {
+        activePlanJobId = '';
+        if (planBox) planBox.style.display = 'none';
+        if (editorJobCard) editorJobCard.style.display = 'none';
+      });
+    }
+    if (btnTranscribe) btnTranscribe.addEventListener('click', startTranscribeFlow);
+    if (btnCopyTranscript && transcriptText) {
+      btnCopyTranscript.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(transcriptText.value);
+          showToast('Transcrição copiada!', 'success');
+        } catch (e) {}
+      });
+    }
   }
 
   initYoutubeDownloaderModule();
