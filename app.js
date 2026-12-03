@@ -9649,6 +9649,7 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
         }
       });
     }
+    window.__slidekillerHandleMediaUpload = handleMediaUpload;
 
     [optAspectOriginal, optAspectVertical].forEach(opt => {
       if (!opt) return;
@@ -9681,5 +9682,133 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
   }
 
   initYoutubeDownloaderModule();
+
+  // ==========================================
+  // RECEPÇÃO DE ARQUIVOS COMPARTILHADOS (ANDROID SHARE TARGET)
+  // ==========================================
+  function getFileExtensionLower(fileName) {
+    if (!fileName || !fileName.includes('.')) return '';
+    return fileName.toLowerCase().split('.').pop();
+  }
+
+  function isImageFile(file) {
+    const ext = getFileExtensionLower(file.name);
+    return (file.type && file.type.startsWith('image/')) || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext);
+  }
+
+  function isVideoOrAudioFile(file) {
+    const ext = getFileExtensionLower(file.name);
+    return (file.type && (file.type.startsWith('video/') || file.type.startsWith('audio/')))
+      || ['mp4', 'mov', 'mkv', 'webm', 'avi', 'mp3', 'wav', 'm4a', 'ogg', 'aac'].includes(ext);
+  }
+
+  function routeSharedFiles(files) {
+    if (!files || files.length === 0) return false;
+    const fileList = Array.from(files);
+    const firstFile = fileList[0];
+    const ext = getFileExtensionLower(firstFile.name);
+
+    // 1. PDF -> Destrinchar Sermão (padrão) ou PDF->PPTX Direto se já estiver nele
+    if (ext === 'pdf' || firstFile.type === 'application/pdf') {
+      if (currentActiveModule === 'pdf-to-pptx') {
+        const btnDirect = document.getElementById('btn-submode-pdf-direct');
+        if (btnDirect && !btnDirect.classList.contains('active')) btnDirect.click();
+        handleDirectFileSelected(firstFile);
+      } else {
+        switchModule('slidekiller');
+        const tabPdfBtn = document.querySelector('[data-tab="tab-pdf"]');
+        if (tabPdfBtn && activeSlideKillerTab !== 'tab-pdf') tabPdfBtn.click();
+        handleFileSelected(firstFile);
+      }
+      return true;
+    }
+
+    // 2. PPTX -> Modo Inverso (ou Images-to-PPTX se já estiver nele)
+    if (ext === 'pptx' || firstFile.type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
+      if (currentActiveModule === 'images-to-pptx') {
+        processIncomingFiles([firstFile]);
+      } else {
+        switchModule('pdf-to-pptx');
+        const btnRev = document.getElementById('btn-submode-pptx-reverse');
+        if (btnRev && !btnRev.classList.contains('active')) btnRev.click();
+        handleReversePptxFileSelected(firstFile);
+      }
+      return true;
+    }
+
+    // 3. ZIP -> Imagens/Slides para PPTX
+    if (ext === 'zip' || firstFile.type === 'application/zip' || firstFile.type === 'application/x-zip-compressed') {
+      switchModule('images-to-pptx');
+      processIncomingFiles([firstFile]);
+      return true;
+    }
+
+    // 4. Imagens -> OCR de versículos (se estiver na aba OCR) ou Imagens->PPTX
+    const imageFiles = fileList.filter(isImageFile);
+    if (imageFiles.length > 0) {
+      if (currentActiveModule === 'slidekiller' && activeSlideKillerTab === 'tab-images-ocr') {
+        handleVerseImagesAdded(imageFiles);
+      } else {
+        switchModule('images-to-pptx');
+        processIncomingFiles(imageFiles);
+      }
+      return true;
+    }
+
+    // 5. Vídeo / Áudio -> Editor/Transcrição S20 FE
+    if (isVideoOrAudioFile(firstFile)) {
+      switchModule('youtube-dl');
+      if (typeof window.__slidekillerHandleMediaUpload === 'function') {
+        window.__slidekillerHandleMediaUpload(firstFile);
+      }
+      return true;
+    }
+
+    showToast(`Formato ".${ext || '?'}" não é compatível com o Slide Killer.`, 'error');
+    return false;
+  }
+  window.routeSlideKillerSharedFiles = routeSharedFiles;
+
+  async function consumeNativeSharedFiles() {
+    if (!window.SlideKillerShare || typeof window.SlideKillerShare.getPendingSharedFiles !== 'function') {
+      return;
+    }
+    try {
+      const raw = window.SlideKillerShare.getPendingSharedFiles();
+      if (!raw) return;
+      const items = JSON.parse(raw);
+      if (!Array.isArray(items) || items.length === 0) return;
+
+      const files = [];
+      for (const item of items) {
+        if (!item || !item.path) continue;
+        const fileUrl = (window.Capacitor && typeof window.Capacitor.convertFileSrc === 'function')
+          ? window.Capacitor.convertFileSrc(item.path)
+          : `file://${item.path}`;
+        const resp = await fetch(fileUrl);
+        if (!resp.ok) continue;
+        const blob = await resp.blob();
+        const fileName = item.name || 'arquivo_compartilhado';
+        const mimeType = item.mimeType || blob.type || 'application/octet-stream';
+        files.push(new File([blob], fileName, { type: mimeType }));
+      }
+
+      if (files.length > 0) {
+        routeSharedFiles(files);
+      }
+    } catch (err) {
+      console.error('[SlideKillerShare] Erro ao importar arquivo compartilhado:', err);
+      showToast('Erro ao abrir arquivo compartilhado.', 'error');
+    }
+  }
+
+  window.addEventListener('slidekiller:shared-files', () => {
+    consumeNativeSharedFiles();
+  });
+
+  // Checa arquivos pendentes ao iniciar o app (cold start vindo do WhatsApp/Arquivos)
+  setTimeout(() => {
+    consumeNativeSharedFiles();
+  }, 150);
 
 });

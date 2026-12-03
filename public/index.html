@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@600;700;800&family=Bebas+Neue&family=Cinzel:wght@400;600;700;800;900&family=Cinzel+Decorative:wght@700;900&family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@700;800;900&family=Oswald:wght@600;700&family=Roboto+Condensed:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <script src="error_tracker.js?v=2.14.0"></script>
+  <script src="error_tracker.js?v=2.15.0"></script>
   <script src="pdf.min.js" onerror="this.onerror=null;this.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js';"></script>
   <script src="jszip.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/gh/gitbrent/pptxgenjs@3.12.0/libs/jszip.min.js';"></script>
   <script src="pptxgen.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/gh/gitbrent/pptxgenjs@3.12.0/dist/pptxgen.min.js';"></script>
@@ -277,7 +277,7 @@
         <div>
           <div style="display: flex; align-items: center; gap: 8px;">
             <h1 class="brand-title">Central Multimídia Church</h1>
-            <span class="version-tag">v2.14.0</span>
+            <span class="version-tag">v2.15.0</span>
           </div>
           <span class="brand-subtitle">Plataforma Unificada de Mídia & Culto</span>
         </div>
@@ -307,15 +307,21 @@
         <span class="module-pill pill-purple">Organizador</span>
       </button>
 
+      <button class="nav-module-btn" data-module="youtube-dl">
+        <span class="module-icon">🎬</span>
+        <span class="module-label">Baixar YouTube</span>
+        <span class="module-pill pill-youtube">S20 FE</span>
+      </button>
+
       </nav>
 
     <div class="header-right">
       <!-- Botão Download APK (Visível exclusivamente no Computador / Desktop) -->
-      <a href="slidekiller.apk?v=2.14.0" download="slidekiller.apk" class="btn-download-apk-desktop" id="btn-download-apk-desktop" title="Baixar aplicativo SlideKiller v2.14.0 para celular Android (.apk)">
+      <a href="slidekiller.apk?v=2.15.0" download="slidekiller.apk" class="btn-download-apk-desktop" id="btn-download-apk-desktop" title="Baixar aplicativo SlideKiller v2.15.0 para celular Android (.apk)">
         <span class="apk-icon">📱</span>
         <span class="apk-text">
           <strong>Baixar App Android</strong>
-          <small>Versão Celular (.apk • v2.14.0)</small>
+          <small>Versão Celular (.apk • v2.15.0)</small>
         </span>
       </a>
 
@@ -341,6 +347,11 @@
         <button class="btn btn-primary" id="btn-download-images-top" style="display: none;">
           <span>📥</span> Baixar PowerPoint (.pptx)
         </button>
+      </div>
+
+      <!-- Ações do Módulo Baixar YouTube (S20 FE) -->
+      <div class="module-actions" id="actions-youtube-dl" style="display: none;">
+        <button class="btn btn-secondary" id="btn-yt-test-conn-top">🔌 Testar S20 FE</button>
       </div>
 
       </div>
@@ -964,6 +975,184 @@ texto exemplo ii eii
       </section>
     </div>
 
+    <!-- ========================================== -->
+    <!-- MÓDULO 4: BAIXAR YOUTUBE (SERVIDOR S20 FE) -->
+    <!-- ========================================== -->
+    <div class="module-view" id="view-youtube-dl">
+      <section class="input-section" id="section-youtube-input">
+        <div class="card hero-card">
+          <div class="module-header-badge">
+            <span class="badge-dot" style="background-color: #ef4444; box-shadow: 0 0 8px #ef4444;"></span>
+            <span>MÓDULO YOUTUBE • SERVIDOR GALAXY S20 FE</span>
+          </div>
+
+          <h1>Baixar Vídeo ou Áudio do YouTube</h1>
+          <p class="subtitle">Envie o link para o seu Galaxy S20 FE baixar em alta qualidade (MP4 até 1080p ou MP3) e faça o download direto aqui.</p>
+
+          <!-- Painel de Conexão com o S20 FE -->
+          <div class="yt-server-box" id="yt-server-box">
+            <div class="yt-server-header">
+              <div class="yt-status-indicator">
+                <span class="yt-status-dot" id="yt-status-dot"></span>
+                <span id="yt-status-text">Servidor S20 FE não verificado</span>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-toggle-config">⚙️ Configurar Servidor</button>
+            </div>
+            <div class="yt-server-meta" id="yt-server-meta" style="display: none;"></div>
+            <div class="yt-config-row" id="yt-config-row" style="display: none;">
+              <input type="url" id="yt-server-url-input" class="yt-input" placeholder="Ex: http://192.168.0.105:5050 ou https://seu-tunel.trycloudflare.com" autocomplete="off">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-yt-save-server">Salvar &amp; Testar</button>
+            </div>
+          </div>
+
+          <!-- Formulário de Download -->
+          <div class="yt-form-box">
+            <label for="yt-video-url" class="yt-label">Link do Vídeo (YouTube ou Google Drive público)</label>
+            <div class="yt-url-row">
+              <input type="url" id="yt-video-url" class="yt-input yt-input-lg" placeholder="Cole aqui: https://www.youtube.com/watch?v=..." autocomplete="off">
+              <button type="button" class="btn btn-secondary" id="btn-yt-paste" title="Colar link da área de transferência">📋 Colar</button>
+            </div>
+
+            <div class="yt-format-row">
+              <label class="yt-format-option active" id="yt-opt-video">
+                <input type="radio" name="yt-format" value="video" checked>
+                <span class="yt-format-icon">🎬</span>
+                <span>
+                  <strong>Vídeo MP4</strong>
+                  <small>Até 1080p Full HD</small>
+                </span>
+              </label>
+              <label class="yt-format-option" id="yt-opt-audio">
+                <input type="radio" name="yt-format" value="audio">
+                <span class="yt-format-icon">🎵</span>
+                <span>
+                  <strong>Somente Áudio MP3</strong>
+                  <small>192 kbps</small>
+                </span>
+              </label>
+            </div>
+
+            <button type="button" class="btn btn-action yt-submit-btn" id="btn-yt-download">
+              <span>⬇️</span> Baixar pelo S20 FE
+            </button>
+          </div>
+
+          <!-- Progresso / Resultado do Job Atual -->
+          <div class="yt-job-card" id="yt-job-card" style="display: none;">
+            <div class="yt-job-status-row">
+              <span class="yt-job-badge" id="yt-job-badge">Na fila</span>
+              <span class="yt-job-msg" id="yt-job-msg">Enviando pedido para o S20 FE...</span>
+            </div>
+            <div class="yt-job-result" id="yt-job-result" style="display: none;">
+              <div class="yt-result-info">
+                <strong id="yt-result-title">Vídeo pronto</strong>
+                <small id="yt-result-meta"></small>
+              </div>
+              <div class="yt-result-actions">
+                <a href="#" class="btn btn-primary" id="btn-yt-download-file" download>📥 Baixar Arquivo</a>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-copy-link" style="display: none;">🔗 Copiar Link</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Histórico da Sessão -->
+          <div class="yt-history-box" id="yt-history-box" style="display: none;">
+            <h3>Downloads Recentes</h3>
+            <div class="yt-history-list" id="yt-history-list"></div>
+          </div>
+        </div>
+
+        <!-- Card 2: Editor com IA & Transcrição no S20 FE -->
+        <div class="card hero-card yt-editor-card">
+          <div class="module-header-badge">
+            <span class="badge-dot" style="background-color: #a855f7; box-shadow: 0 0 8px #a855f7;"></span>
+            <span>EDITOR COM IA &amp; TRANSCRIÇÃO • S20 FE</span>
+          </div>
+
+          <h2>Editar Vídeo ou Transcrever</h2>
+          <p class="subtitle">Use o último vídeo baixado do YouTube ou envie um arquivo do seu aparelho para cortar com Gemini + FFmpeg ou transcrever.</p>
+
+          <!-- Mídia ativa no S20 FE -->
+          <div class="yt-media-bar">
+            <div class="yt-media-info">
+              <span class="yt-label">Arquivo ativo no S20 FE:</span>
+              <strong id="yt-active-media-label">Nenhum arquivo selecionado ainda</strong>
+            </div>
+            <div>
+              <input type="file" id="yt-upload-input" accept="video/*,audio/*" style="display: none;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-upload-media">📤 Enviar Vídeo/Áudio</button>
+            </div>
+          </div>
+
+          <!-- Opções de Edição -->
+          <div class="yt-form-box">
+            <label for="yt-edit-prompt" class="yt-label">Comando de edição (igual no Telegram)</label>
+            <textarea id="yt-edit-prompt" class="yt-input yt-textarea" rows="2" placeholder="Ex: Reduza pausas e repetições mantendo o raciocínio e partes impactantes."></textarea>
+
+            <div class="yt-edit-options-row">
+              <div class="yt-aspect-group">
+                <label class="yt-format-option active" id="yt-aspect-original">
+                  <input type="radio" name="yt-aspect" value="original" checked>
+                  <span>🖼️ <strong>Original</strong></span>
+                </label>
+                <label class="yt-format-option" id="yt-aspect-vertical">
+                  <input type="radio" name="yt-aspect" value="vertical_9x16">
+                  <span>📱 <strong>9:16 Vertical</strong></span>
+                </label>
+              </div>
+              <label class="yt-checkbox-label">
+                <input type="checkbox" id="yt-burn-subtitles">
+                <span>💬 Queimar legendas no vídeo</span>
+              </label>
+            </div>
+
+            <div class="yt-editor-actions">
+              <button type="button" class="btn btn-action" id="btn-yt-plan">🧠 Criar Plano de Cortes</button>
+              <button type="button" class="btn btn-secondary" id="btn-yt-transcribe">📝 Transcrever Áudio/Vídeo</button>
+            </div>
+          </div>
+
+          <!-- Status do Job do Editor/Transcrição -->
+          <div class="yt-job-card" id="yt-editor-job-card" style="display: none;">
+            <div class="yt-job-status-row">
+              <span class="yt-job-badge" id="yt-editor-job-badge">Processando</span>
+              <span class="yt-job-msg" id="yt-editor-job-msg">Enviando para o S20 FE...</span>
+            </div>
+
+            <!-- Plano de Cortes -->
+            <div class="yt-plan-box" id="yt-plan-box" style="display: none;">
+              <div class="yt-plan-summary" id="yt-plan-summary"></div>
+              <div class="yt-plan-lists" id="yt-plan-lists"></div>
+              <div class="yt-result-actions" style="margin-top: 12px;">
+                <button type="button" class="btn btn-primary" id="btn-yt-approve-render">✅ Aprovar e Renderizar</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-cancel-plan">Cancelar</button>
+              </div>
+            </div>
+
+            <!-- Resultado do Render -->
+            <div class="yt-job-result" id="yt-render-result" style="display: none;">
+              <div class="yt-result-info">
+                <strong id="yt-render-title">Vídeo editado pronto</strong>
+                <small id="yt-render-meta"></small>
+              </div>
+              <div class="yt-result-actions">
+                <a href="#" class="btn btn-primary" id="btn-yt-download-render" download>📥 Baixar Vídeo Editado</a>
+              </div>
+            </div>
+
+            <!-- Resultado da Transcrição -->
+            <div class="yt-transcript-box" id="yt-transcript-box" style="display: none;">
+              <textarea id="yt-transcript-text" class="yt-input yt-textarea" rows="7" readonly></textarea>
+              <div class="yt-result-actions" style="margin-top: 10px;">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-yt-copy-transcript">📋 Copiar Transcrição</button>
+                <a href="#" class="btn btn-primary btn-sm" id="btn-yt-download-transcript" download>📥 Baixar .txt</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <!-- Modal Inserir Versículo Bíblico -->
     <div id="modalVerse" style="display:none; position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.75); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(4px);">
       <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:14px; padding:24px; max-width:620px; width:92%; box-shadow:0 20px 40px rgba(0,0,0,0.7); max-height:90vh; overflow-y:auto;">
@@ -1294,6 +1483,10 @@ texto exemplo ii eii
     <button type="button" class="mobile-nav-btn" data-target-module="images-to-pptx" title="Organizador de Imagens e ZIP">
       <span class="mobile-nav-icon">🖼️</span>
       <span class="mobile-nav-label">Imagens / ZIP</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-target-module="youtube-dl" title="Baixar Vídeo do YouTube pelo S20 FE">
+      <span class="mobile-nav-icon">🎬</span>
+      <span class="mobile-nav-label">YouTube</span>
     </button>
   </nav>
 
