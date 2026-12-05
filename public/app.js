@@ -9708,18 +9708,18 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
     const firstFile = fileList[0];
     const ext = getFileExtensionLower(firstFile.name);
 
-    // 1. PDF -> Destrinchar Sermão (padrão) ou PDF->PPTX Direto se já estiver nele
+    // 1. PDF -> Organizador de PDF (PDF -> PPTX, ZIP & Novo PDF com reorganização de páginas)
     if (ext === 'pdf' || firstFile.type === 'application/pdf') {
-      if (currentActiveModule === 'pdf-to-pptx') {
-        const btnDirect = document.getElementById('btn-submode-pdf-direct');
-        if (btnDirect && !btnDirect.classList.contains('active')) btnDirect.click();
-        handleDirectFileSelected(firstFile);
+      switchModule('pdf-to-pptx');
+      if (typeof window.switchConverterSubmode === 'function') {
+        window.switchConverterSubmode('pdf-to-pptx');
       } else {
-        switchModule('slidekiller');
-        const tabPdfBtn = document.querySelector('[data-tab="tab-pdf"]');
-        if (tabPdfBtn && activeSlideKillerTab !== 'tab-pdf') tabPdfBtn.click();
-        handleFileSelected(firstFile);
+        const btnPdfSubmode = document.getElementById('btn-submode-pdf-to-pptx');
+        if (btnPdfSubmode && !btnPdfSubmode.classList.contains('active')) btnPdfSubmode.click();
       }
+      handleDirectFileSelected(firstFile);
+      const btnOpenOrganizer = document.getElementById('btn-convert-direct');
+      if (btnOpenOrganizer) btnOpenOrganizer.click();
       return true;
     }
 

@@ -1,6 +1,6 @@
 {
   "name": "slidekiller",
-  "version": "2.15.0",
+  "version": "2.15.1",
   "description": "Central Multimídia Church — Plataforma Modular de Mídia, Slides PPTX, DeckCraft Editor e Projeção",
   "main": "server.js",
   "scripts": {
