@@ -9723,15 +9723,21 @@ Retorne ESTRITAMENTE em formato JSON puro, sem blocos markdown:
       return true;
     }
 
-    // 2. PPTX -> Modo Inverso (ou Images-to-PPTX se já estiver nele)
+    // 2. PPTX -> Organizador de Slides (Modo Inverso, ou Images-to-PPTX se já estiver nele)
     if (ext === 'pptx' || firstFile.type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation') {
       if (currentActiveModule === 'images-to-pptx') {
         processIncomingFiles([firstFile]);
       } else {
         switchModule('pdf-to-pptx');
-        const btnRev = document.getElementById('btn-submode-pptx-reverse');
-        if (btnRev && !btnRev.classList.contains('active')) btnRev.click();
+        if (typeof window.switchConverterSubmode === 'function') {
+          window.switchConverterSubmode('pptx-reverse');
+        } else {
+          const btnRev = document.getElementById('btn-submode-pptx-reverse');
+          if (btnRev && !btnRev.classList.contains('active')) btnRev.click();
+        }
         handleReversePptxFileSelected(firstFile);
+        const btnPptxOrg = document.getElementById('btn-pptx-to-organizer');
+        if (btnPptxOrg) btnPptxOrg.click();
       }
       return true;
     }
